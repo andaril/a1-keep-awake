@@ -29,7 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         background.start()
         if prefs.bool(forKey: "autoDisplay") { session.toggleDisplay() }
-        if prefs.bool(forKey: "auto") { session.startLid() }
+        if prefs.bool(forKey: "auto") {
+            session.startLid()
+        } else if AccessPolicy.current == .atLaunch {
+            session.prepareAccess()
+        }
     }
 
     // При скрытом старте меню и защита работают без окна и дерева SwiftUI.
@@ -166,9 +170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // При выходе через ⌘Q дожидаемся восстановления сна активного сеанса.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         session.endDisplay()
-        if session.phase == .idle { return .terminateNow }
+        if session.phase == .idle {
+            session.revokeAccess()
+            return .terminateNow
+        }
         if session.phase == .waiting {
-            session.stopLid()
+            session.revokeAccess()
             return .terminateNow
         }
         session.onIdle = {
@@ -184,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             sender.reply(toApplicationShouldTerminate: true)
         }
-        session.stopLid()
+        session.revokeAccess()
         return .terminateLater
     }
 }

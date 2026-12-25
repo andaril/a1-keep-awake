@@ -74,7 +74,8 @@ struct StatusView: View {
                     Label(
                         tr("Run with lid closed", "Работа с закрытой крышкой"), systemImage: "laptopcomputer"
                     ).font(.headline)
-                }.disabled(session.phase == .stopping)
+                }.disabled(session.phase == .stopping || session.preparingAccess)
+                if session.preparingAccess { Text(tr("Waiting for authorization", "Ожидание подтверждения")) }
                 if running {
                     clock(session.until, session.started)
                 } else {
@@ -85,7 +86,7 @@ struct StatusView: View {
                 if !session.message.isEmpty { Text(session.message).foregroundStyle(.secondary) }
                 if session.fallback {
                     Button(tr("Authorize with macOS…", "Войти через системное окно…")) {
-                        session.startLid(password: true)
+                        session.retryAuthorization()
                     }
                 }
             }

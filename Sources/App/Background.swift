@@ -114,7 +114,7 @@ final class Background {
     private func configureFallback() {
         let seconds: Int?
         switch session.phase {
-        case .waiting: seconds = 1
+        case .waiting: seconds = powerSource == nil ? 5 : nil
         case .running: seconds = 3
         case .idle, .stopping:
             seconds = session.active && (powerSource == nil || notifier == 0) ? 5 : nil

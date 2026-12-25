@@ -54,7 +54,7 @@ let journal = Journal(file: temporary.appending(path: "bench.sqlite"))
 let delegate = AppDelegate(session: Session(journal: journal))
 let session = delegate.session
 let settings: [String: Any] = [
-    "auto": false, "autoDisplay": false, "hiddenStart": true,
+    "accessPolicy": 0, "auto": false, "autoDisplay": false, "hiddenStart": true,
     "logEnabled": true, "sensors": false, "sensorSeconds": 5, "batteryGraph": true, "temperatureGraph": true,
     "activeHistory": false, "historySeconds": 60, "limits": [String: Double](), "displayMinutes": 0,
     "delta": 0, "quitClose": false, "showMenu": false, "dock": true,

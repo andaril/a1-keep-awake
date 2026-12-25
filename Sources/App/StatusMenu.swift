@@ -55,7 +55,9 @@ extension AppDelegate {
             case (false, true): state = tr("Closed-lid mode on", "Работа с закрытой крышкой включена")
             case (true, true): state = tr("Both modes on", "Оба режима включены")
             }
-            if session.phase == .waiting { state = tr("Waiting for authorization", "Ожидание подтверждения") }
+            if session.phase == .waiting || session.preparingAccess {
+                state = tr("Waiting for authorization", "Ожидание подтверждения")
+            }
             if session.phase == .stopping {
                 state = tr("Restoring sleep settings", "Восстановление настроек сна")
             }
@@ -132,7 +134,9 @@ extension AppDelegate {
         case .stopping: lidTitle = tr("Stopping…", "Завершение…")
         case .idle, .running: lidTitle = tr("Run with lid closed", "Работа с закрытой крышкой")
         }
-        let lid = add(lidTitle, session.phase == .stopping ? nil : #selector(toggleLid), to: menu)
+        let lid = add(
+            lidTitle, session.phase == .stopping || session.preparingAccess ? nil : #selector(toggleLid),
+            to: menu)
         lid.state = session.phase == .running ? .on : .off
         menu.addItem(.separator())
         _ = add(tr("Open \(AppIdentity.name)", "Открыть \(AppIdentity.name)"), #selector(show), to: menu)

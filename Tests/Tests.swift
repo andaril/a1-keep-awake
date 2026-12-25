@@ -200,45 +200,4 @@ struct Tests {
         precondition(lid.shouldSleep(closed: true, internalOnly: true))
     }
 
-    // Подменяем pmset до запуска скрипта. Проверяем и возврат сна после
-    // закрытия канала, и отказ менять чужой запрет сна.
-    static func testSleepRestoration() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let state = dir.appendingPathComponent("flag")
-        let mock = #"""
-            mock() {
-              if [[ $1 == -g ]]; then
-                echo "System-wide power settings:"
-                echo " SleepDisabled $(cat flag)"
-              else
-                echo "$3" >flag
-              fi
-            }
-            """# + "\n" + guardScript.replacingOccurrences(of: "pmset ", with: "mock ")
-        precondition(!mock.contains("pmset"))
-        for initial in ["0", "1"] {
-            try initial.write(to: state, atomically: true, encoding: .utf8)
-            let cat = Process()
-            let pipe = Pipe()
-            let p = Process()
-            cat.executableURL = URL(fileURLWithPath: "/bin/cat")
-            cat.standardInput = pipe
-            try cat.run()
-            p.currentDirectoryURL = dir
-            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = ["-f", "-c", mock, "awake", String(cat.processIdentifier)]
-            try p.run()
-            Thread.sleep(forTimeInterval: 0.5)
-            let active = try String(contentsOf: state, encoding: .utf8)
-            precondition(active.hasPrefix("1"))
-            try pipe.fileHandleForWriting.close()
-            cat.waitUntilExit()
-            p.waitUntilExit()
-            let end = try String(contentsOf: state, encoding: .utf8)
-            precondition(end.hasPrefix(initial) && p.terminationStatus == (initial == "0" ? 0 : 10))
-            print("Проверено", initial, "→ 1 →", initial)
-        }
-    }
 }

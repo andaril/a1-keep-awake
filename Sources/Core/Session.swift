@@ -46,8 +46,16 @@ final class Session: ObservableObject {
     @Published var minutes = 120
     @Published var message = ""
     @Published var fallback = false
+    @Published private(set) var preparingAccess = false
+    private var retryPreparation = false
     private(set) var restorationFailed = false
     private let sleepGuard = SleepGuard()
+    @Published private(set) var accessGranted = false
+    private(set) var accessUntil: Date?
+    private var accessTimer: Timer?
+    var reusableAccess: Bool {
+        accessGranted && (accessUntil.map { $0 > Date() } ?? true)
+    }
     private(set) var until: Date?
     private var assertion: NSObjectProtocol?
     private var passwordMode = false
@@ -57,6 +65,7 @@ final class Session: ObservableObject {
 
     // Вызывается по событиям IOKit и в момент истечения таймера.
     func tick() {
+        checkAccessExpiry()
         let closed = LidMonitor.closed()
         observeLid(closed)
         checkProtection()
@@ -234,8 +243,61 @@ final class Session: ObservableObject {
         return String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     }
 
+    // Подготовка доступа не меняет фазу режима крышки и не вызывает pmset.
+    func prepareAccess(password: Bool = false) {
+        guard phase == .idle, !preparingAccess, !accessGranted, AccessPolicy.current == .atLaunch else {
+            return
+        }
+        preparingAccess = true
+        passwordMode = password
+        fallback = false
+        message = ""
+        do {
+            try launchHelper(first: .prepare)
+        } catch {
+            preparingAccess = false
+            message = tr("Could not start the helper.", "Не удалось запустить помощник.")
+        }
+        onModeChange()
+    }
+
+    func retryAuthorization() {
+        if retryPreparation { prepareAccess(password: true) } else { startLid(password: true) }
+    }
+
+    private func launchHelper(first: GuardCommand) throws {
+        try sleepGuard.launch(first: first, password: passwordMode, policy: .current) { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .prepared:
+                guard self.preparingAccess else { return }
+                self.preparingAccess = false
+                self.accessGranted = true
+                self.onModeChange()
+            case .started: self.didStartLid()
+            case .stopped:
+                if self.phase == .stopping { self.finished(0) }
+            case .exited(let code):
+                self.clearAccess()
+                if self.preparingAccess {
+                    self.preparingAccess = false
+                    self.retryPreparation = true
+                    self.fallback = !self.passwordMode && code == 1
+                    self.message = tr(
+                        "Access was not granted. Sleep settings unchanged.",
+                        "Доступ не получен. Настройки сна не изменены.")
+                    self.onModeChange()
+                } else if self.phase != .idle {
+                    self.finished(code)
+                }
+            }
+        }
+    }
+
     func startLid(password: Bool = false) {
-        guard phase == .idle else { return }
+        guard phase == .idle, !preparingAccess else { return }
+        retryPreparation = false
+        checkAccessExpiry()
         refreshBattery()
         fallback = false
         restorationFailed = false
@@ -274,15 +336,13 @@ final class Session: ObservableObject {
         captureBaseline()
         passwordMode = password
         do {
-            try sleepGuard.launch(password: password) { [weak self] status in
-                self?.finished(status)
-            }
+            try launchHelper(first: .start)
             phase = .waiting
             journal.record(
                 tr("Closed-lid authorization requested.", "Запрошен запуск режима закрытой крышки."))
             onModeChange()
         } catch {
-            sleepGuard.releaseChannel()
+            clearAccess()
             message = tr("Could not start the session helper.", "Не удалось запустить процесс сеанса.")
         }
     }
@@ -291,19 +351,20 @@ final class Session: ObservableObject {
         guard phase == .running || phase == .waiting else { return }
         journal.record(tr("Ending closed-lid mode. ", "Завершение режима закрытой крышки. ") + reason)
         message = reason
+        let reuse = phase == .running && reusableAccess
         phase = .stopping
-        sleepGuard.releaseChannel()
+        if reuse { sleepGuard.stopSession() } else { clearAccess() }
         onModeChange()
     }
 
     private func finished(_ code: Int32) {
-        sleepGuard.releaseChannel()
         if let assertion { ProcessInfo.processInfo.endActivity(assertion) }
         assertion = nil
         let restored = sleepDisabled() == false
         journal.record("SleepGuard · exit \(code) · restored \(restored)", .diagnostic)
         restorationFailed = !restored
         if !restored {
+            clearAccess()
             message = tr(
                 "Check pmset -g in Terminal. Could not confirm sleep restoration.",
                 "Проверьте режим сна в Терминале командой pmset -g. Возврат сна не подтверждён.")
@@ -326,25 +387,68 @@ final class Session: ObservableObject {
         until = nil
         started = nil
         phase = .idle
+        if !reusableAccess { clearAccess() }
         onModeChange()
-        onIdle?()
+        let completion = onIdle
+        onIdle = nil
+        completion?()
     }
 
-    // Запуск процесса ещё не означает, что пользователь подтвердил запрос.
-    // Отсчёт начинается, когда система уже запретила сон.
-    private func updateLidSession(closed: Bool?) {
-        if phase == .waiting && sleepDisabled() == true {
-            phase = .running
-            journal.record(tr("Closed-lid mode enabled.", "Включена работа с закрытой крышкой."))
-            lid = LidMonitor()
-            started = Date()
-            lastSleepCheck = Date()
-            until = minutes == 0 ? nil : Date().addingTimeInterval(Double(minutes * 60))
-            let options: ProcessInfo.ActivityOptions = [.userInitiated, .idleSystemSleepDisabled]
-            assertion = ProcessInfo.processInfo.beginActivity(
-                options: options, reason: tr("\(AppIdentity.name) session", "Сеанс \(AppIdentity.name)"))
-            onModeChange()
+    // Срок идёт от первого успешного включения. Повторный запуск его не продлевает.
+    private func didStartLid() {
+        guard phase == .waiting else { return }
+        guard sleepDisabled() == true else {
+            stopLid(tr("Sleep change not confirmed.", "Запрет сна не подтверждён."))
+            return
         }
+        let policy = sleepGuard.policy
+        if policy != .once && !accessGranted {
+            if policy.rawValue > 0 {
+                let end = Date().addingTimeInterval(Double(policy.rawValue))
+                accessUntil = end
+                let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
+                    self?.checkAccessExpiry()
+                }
+                accessTimer = timer
+                RunLoop.main.add(timer, forMode: .common)
+            }
+            accessGranted = true
+        }
+        phase = .running
+        journal.record(tr("Closed-lid mode enabled.", "Включена работа с закрытой крышкой."))
+        lid = LidMonitor()
+        started = Date()
+        lastSleepCheck = Date()
+        until = minutes == 0 ? nil : Date().addingTimeInterval(Double(minutes * 60))
+        assertion = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled],
+            reason: tr("\(AppIdentity.name) session", "Сеанс \(AppIdentity.name)"))
+        onModeChange()
+        tick()
+    }
+
+    private func clearAccess(close: Bool = true) {
+        accessTimer?.invalidate()
+        accessTimer = nil
+        accessUntil = nil
+        if accessGranted { accessGranted = false }
+        if close { sleepGuard.close() }
+    }
+
+    func checkAccessExpiry() {
+        guard accessGranted, !reusableAccess else { return }
+        // Истечение срока запрещает новый запуск, но не прерывает текущую работу.
+        clearAccess(close: phase == .idle)
+    }
+
+    func revokeAccess() {
+        preparingAccess = false
+        fallback = false
+        clearAccess(close: phase == .idle || phase == .stopping)
+        if phase == .waiting || phase == .running { stopLid() }
+    }
+
+    private func updateLidSession(closed: Bool?) {
         guard phase == .running else { return }
         if let until, until <= Date() {
             stopLid(tr("Closed-lid timer expired.", "Истёк таймер режима крышки."))

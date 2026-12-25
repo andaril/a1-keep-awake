@@ -1,109 +1,129 @@
 import Foundation
 
-// В привилегированный процесс передаём только фиксированный код и числовой PID.
-// У cat единственный источник данных — канал приложения. При его закрытии cat завершается.
-let guardScript = #"""
-    export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-    alive() { kill -0 "$1" 2>/dev/null; }
-    state() {
-        local report
-        report=$(pmset -g) || return 1
-        [[ "$report" == *"System-wide power settings:"* ]] || return 1
-        print -r -- "$report" | awk '/^ *SleepDisabled/ { print $2; found=1 } END { if (!found) print 0 }'
+enum AccessPolicy: Int, CaseIterable {
+    case once = 0
+    case quarterHour = 900
+    case hour = 3600
+    case untilQuit = -1
+    case atLaunch = -2
+    var title: String {
+        switch self {
+        case .once: return tr("Every time", "Каждый раз")
+        case .quarterHour: return tr("15 minutes", "На 15 минут")
+        case .hour: return tr("1 hour", "На 1 час")
+        case .atLaunch: return tr("At launch until quit", "При запуске до выхода")
+        case .untilQuit: return tr("Until quit", "До выхода из приложения")
+        }
     }
-    restore() {
-        trap '' HUP INT TERM
-        for attempt in 1 2 3; do
-            pmset -a disablesleep 0 && [[ $(state) == 0 ]] && return 0
-            sleep 1
-        done
-        exit 12
+    static var current: AccessPolicy {
+        AccessPolicy(rawValue: UserDefaults.standard.integer(forKey: "accessPolicy")) ?? .once
     }
-    alive "$1" || exit 0
-    [[ $(state) == 0 ]] || exit 10
-    trap restore EXIT
-    trap 'exit 0' HUP TERM INT
-    pmset -a disablesleep 1 && [[ $(state) == 1 ]] || exit 11
-    # Встроенное ожидание не создаёт новый процесс sleep каждую секунду.
-    if zmodload zsh/zselect; then
-        while alive "$1"; do zselect -t 100; done
-    else
-        while alive "$1"; do sleep 1; done
-    fi
-    exit 0
-    """#
-
-/// В исходном состоянии macOS может не выводить SleepDisabled вообще.
-/// Ошибка чтения отличается от разрешённого сна, поэтому результат опциональный.
-func sleepDisabled() -> Bool? {
-    let p = Process()
-    let pipe = Pipe()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-    p.arguments = ["-g"]
-    p.standardOutput = pipe
-    guard (try? p.run()) != nil else { return nil }
-    let report = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    p.waitUntilExit()
-    guard p.terminationStatus == 0, report.contains("System-wide power settings:") else { return nil }
-    for line in report.split(separator: "\n") {
-        let fields = line.split(whereSeparator: { $0.isWhitespace })
-        if fields.first == "SleepDisabled" { return fields.last == "1" }
-    }
-    return false
 }
 
-/// Владеет процессами одного сеанса. Права администратора нужны только
-/// дочернему скрипту, который устанавливает запрет и сам его снимает.
-final class SleepGuard {
-    private var channel: Pipe?
-    private var sentinel: Process?
-    private var worker: Process?
+// Проверяем именно ту копию, которую будем запускать. После копирования
+// пользователь не может заменить файл между проверкой и запуском.
+let guardBootstrap = #"""
+    set -eu
+    umask 077
+    dir=$(/usr/bin/mktemp -d /private/tmp/a1-helper.XXXXXXXX) || exit 23
+    trap '/bin/rm -f "$dir/AwakeHelper"; /bin/rmdir "$dir"' EXIT
+    /bin/dd if="$1" of="$dir/AwakeHelper" bs=1048576 count=8 2>/dev/null || exit 23
+    result=$(/usr/bin/openssl dgst -sha256 -r "$dir/AwakeHelper") || exit 23
+    [ "${result%% *}" = "$2" ] || exit 23
+    /bin/chmod 700 "$dir/AwakeHelper"
+    "$dir/AwakeHelper" "$3" "$4" "$5"
+    """#
 
-    func launch(password: Bool, onExit: @escaping (Int32) -> Void) throws {
-        let cat = Process()
-        let pipe = Pipe()
+/// Один процесс на срок авторизации. Закрытие соединения снимает запрет и завершает процесс.
+final class SleepGuard {
+    enum Event {
+        case prepared, started, stopped
+        case exited(Int32)
+    }
+    #if HAS_HELPER
+        private static let digest: String? = HelperIdentity.sha256
+    #else
+        private static let digest: String? = nil
+    #endif
+    private var worker: Process?
+    private var channel: GuardChannel?
+    private(set) var policy = AccessPolicy.once
+
+    func launch(
+        first: GuardCommand = .start, password: Bool, policy: AccessPolicy, receive: @escaping (Event) -> Void
+    ) throws {
+        if let channel, channel.connected {
+            channel.send(first)
+            return
+        }
+        let binary = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/AwakeHelper")
+        guard let digest = Self.digest, FileManager.default.isExecutableFile(atPath: binary.path) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let link = try GuardChannel()
         let task = Process()
-        cat.executableURL = URL(fileURLWithPath: "/bin/cat")
-        cat.standardInput = pipe
-        cat.standardOutput = FileHandle.nullDevice
-        try cat.run()
-        sentinel = cat
-        channel = pipe
-        let pid = String(cat.processIdentifier)
-        // Системное окно служит запасным вариантом, если sudo не принял Touch ID.
+        let arguments = [
+            guardBootstrap, "awake", binary.path, digest, link.path, String(getpid()),
+            String(policy.rawValue),
+        ]
         if password {
             task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            task.arguments = [
-                "-e",
-                """
-                on run argv
-                    do shell script "/bin/zsh -f -c " & quoted form of (item 1 of argv) & " awake " & quoted form of (item 2 of argv) with administrator privileges
-                end run
-                """, guardScript, pid,
-            ]
+            task.arguments =
+                [
+                    "-e",
+                    """
+                    on run argv
+                        set cmd to "/bin/sh -c"
+                        repeat with arg in argv
+                            set cmd to cmd & " " & quoted form of (contents of arg)
+                        end repeat
+                        do shell script cmd with administrator privileges
+                    end run
+                    """,
+                ] + arguments
         } else {
             task.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-            task.arguments = ["-k", "-S", "/bin/zsh", "-f", "-c", guardScript, "awake", pid]
+            task.arguments = ["-k", "-S", "/bin/sh", "-c"] + arguments
         }
+        try run(task, first: first, link: link, policy: policy, receive: receive)
+    }
+
+    private func run(
+        _ task: Process, first: GuardCommand, link: GuardChannel, policy: AccessPolicy,
+        receive: @escaping (Event) -> Void
+    ) throws {
         task.standardInput = FileHandle.nullDevice
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
-        task.terminationHandler = { [weak self] p in
-            let status = p.terminationStatus
-            DispatchQueue.main.async { [weak self] in
-                self?.worker = nil
-                onExit(status)
+        task.terminationHandler = { [weak self] process in
+            DispatchQueue.main.async {
+                guard let self, self.worker === process else { return }
+                self.worker = nil
+                self.channel = nil
+                receive(.exited(process.terminationStatus))
             }
         }
         try task.run()
+        self.policy = policy
         worker = task
+        channel = link
+        link.observe(first: first) { [weak self, weak link] byte in
+            guard let self, let link, self.channel === link else { return }
+            switch GuardCommand(rawValue: byte) {
+            case .prepare: receive(.prepared)
+            case .start: receive(.started)
+            case .stop: receive(.stopped)
+            default: self.close()
+            }
+        }
     }
 
-    // Закрытие канала завершает cat. Скрипт замечает это и выполняет restore.
-    // Убивать сам скрипт нельзя — системная настройка может остаться включённой.
-    func releaseChannel() {
-        try? channel?.fileHandleForWriting.close()
+    func stopSession() {
+        channel?.send(.stop)
+    }
+
+    func close() {
+        channel?.close()
         channel = nil
-        sentinel = nil
     }
 }

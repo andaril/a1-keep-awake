@@ -133,7 +133,9 @@ struct SettingsView: View {
                     isPresented: $model.reset
                 ) {
                     Button(tr("Reset", "Сбросить"), role: .destructive) {
+                        session.revokeAccess()
                         for key in [
+                            "accessPolicy",
                             "language", "theme", "hiddenStart", "top", "quitClose", "showMenu", "dock",
                             "clickWindow", "cupAction", "onlyAC", "autoDisplay", "displayMinutes",
                             "displayThreshold",
@@ -184,6 +186,51 @@ struct SettingsView: View {
                 true)
             flag("stopOnOpen", tr("End session when lid opens", "Завершать при открытии крышки"))
         }
+        Section(tr("Closed-lid authorization", "Авторизация для режима крышки")) {
+            Picker(
+                tr("Remember authorization", "Запоминать доступ"),
+                selection: Binding(
+                    get: { AccessPolicy.current },
+                    set: { policy in
+                        session.revokeAccess()
+                        set(policy.rawValue, "accessPolicy")
+                    })
+            ) {
+                ForEach(AccessPolicy.allCases, id: \.rawValue) { policy in Text(policy.title).tag(policy) }
+            }.disabled(session.phase != .idle || session.preparingAccess)
+            if AccessPolicy.current == .atLaunch {
+                Text(
+                    tr(
+                        "Starting next launch, approve once until quit. Closed-lid mode starts separately.",
+                        "Со следующего запуска доступ запрашивается один раз до выхода. Режим крышки включается отдельно."
+                    )
+                ).foregroundStyle(.secondary)
+            }
+            LabeledContent(tr("Access", "Доступ"), value: accessLabel)
+            if session.accessGranted {
+                Button(tr("Revoke access", "Отозвать доступ")) { session.revokeAccess() }
+            }
+            note(
+                tr(
+                    "The time limit applies to new starts. Revoking access stops closed-lid mode immediately. Your password is never saved.",
+                    "Срок действует для новых запусков. Отзыв доступа завершает режим крышки сразу. Пароль не сохраняется."
+                ))
+        }
+    }
+
+    private var accessLabel: String {
+        if session.phase == .stopping { return tr("Restoring sleep", "Восстановление сна") }
+        if session.phase == .waiting || session.preparingAccess {
+            return tr("Waiting for authorization", "Ожидание подтверждения")
+        }
+        if session.accessGranted {
+            if let end = session.accessUntil {
+                return tr("Until ", "До ") + end.formatted(date: .omitted, time: .standard)
+            }
+            return AccessPolicy.untilQuit.title
+        }
+        return session.phase == .running
+            ? tr("Current session only", "Только текущий сеанс") : tr("Not granted", "Не предоставлен")
     }
     @ViewBuilder var temperature: some View {
         Section(tr("System assessment", "Системная оценка")) {
