@@ -4,10 +4,11 @@
 
 ## Unreleased
 
+## v7
+
 ### Added
 
 - Recovery shows the original sleep lock and lets you restore sleep after an interrupted session.
-
 - Independent display and closed-lid sessions with timers, battery cutoffs and AC-only options.
 - English and Russian interfaces, menu bar controls, a power settings reference and a comparison of sleep settings.
 - System thermal protection, optional sensor thresholds, local event history, charts and CSV export.
@@ -15,8 +16,7 @@
 
 ### Changed
 
-- The sidebar and About now show the same whole-number version, which increases with every successful app build.
-
+- The sidebar and About now show the same whole-number version.
 - Renamed Awake to **a1 Keep Awake**. The first launch copies supported settings and history from the old profile.
 - The Dock icon follows window visibility. When the window is hidden, the menu bar cup remains available.
 - You can turn off recording and sensor checks independently.
@@ -31,10 +31,11 @@
 
 ## Ещё не выпущено
 
+## v7 (RU)
+
 ### Добавлено
 
 - Раздел «Восстановление» показывает исходный запрет сна и позволяет вернуть сон после сбоя.
-
 - Два независимых режима для дисплея и закрытой крышки с таймерами, порогами заряда и ограничением работы от сети.
 - Интерфейс на русском и английском языках, управление из строки меню, справочник параметров питания и сравнение настроек сна.
 - Защита по системной оценке нагрева, дополнительные пороги датчиков, локальный журнал, графики и экспорт CSV.
@@ -42,8 +43,7 @@
 
 ### Изменено
 
-- В боковой панели и разделе «О программе» отображается единый целый номер версии. Он увеличивается при каждой успешной сборке приложения.
-
+- В боковой панели и разделе «О программе» отображается единый целый номер версии.
 - Awake переименовано в **a1 Keep Awake**. При первом запуске приложение копирует поддерживаемые настройки и историю из старого профиля.
 - Значок Dock следует за видимостью окна. При скрытом окне чашка остаётся в строке меню.
 - Запись измерений и проверку датчиков можно отключать независимо.

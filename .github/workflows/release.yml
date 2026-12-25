@@ -94,6 +94,32 @@ jobs:
             echo "Tag $TAG already exists. Refusing to reuse it." >&2
             exit 1
           fi
+          # Читаем только текст из проверенного коммита, без запуска кода проекта.
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GH_REPO/contents/CHANGELOG.md?ref=$GITHUB_SHA" > changelog.md
+          awk -v tag="$TAG" '
+            /^## / {
+              lang = ($0 == "## " tag ? "en" : ($0 == "## " tag " (RU)" ? "ru" : ""))
+              if (lang) {
+                sections[lang]++
+                print (lang == "en" ? "## English" : "## Русский")
+              }
+              next
+            }
+            /^<a id=/ { lang = "" }
+            lang != "" {
+              if (/^- [^[:space:]]/) items[lang]++
+              print
+            }
+            END {
+              if (sections["en"] != 1 || sections["ru"] != 1 || !items["en"] || !items["ru"]) {
+                print "Expected one non-empty CHANGELOG section for " tag " in each language" > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' changelog.md > notes.md
+          echo >> notes.md
+          echo "Apple silicon · macOS 14+ · Ad hoc signed, not notarized. [Installation](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.md) · [Установка](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.ru.md)" >> notes.md
           gh release create "$TAG" "$zip" "$zip.sha256" \
             --target "$GITHUB_SHA" --title "a1 Keep Awake $TAG" \
-            --generate-notes --notes "Apple silicon · macOS 14+ · Ad hoc signed, not notarized. [Installation](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.md) · [Установка](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.ru.md)"
+            --notes-file notes.md
