@@ -24,7 +24,13 @@ let guardScript = #"""
     trap restore EXIT
     trap 'exit 0' HUP TERM INT
     pmset -a disablesleep 1 && [[ $(state) == 1 ]] || exit 11
-    while alive "$1"; do sleep 1; done
+    # Встроенное ожидание не создаёт новый процесс sleep каждую секунду.
+    if zmodload zsh/zselect; then
+        while alive "$1"; do zselect -t 100; done
+    else
+        while alive "$1"; do sleep 1; done
+    fi
+    exit 0
     """#
 
 /// В исходном состоянии macOS может не выводить SleepDisabled вообще.

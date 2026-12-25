@@ -2,29 +2,89 @@ import AppKit
 
 let displayDurations = [0, 5, 15, 30, 60, 120, 240, 480]
 func durationLabel(_ m: Int) -> String {
-    m == 0 ? "Бессрочно" : m < 60 ? "\(m) мин" : "\(m/60) ч"
+    m == 0
+        ? tr("Indefinitely", "Бессрочно") : m < 60 ? tr("\(m) min", "\(m) мин") : tr("\(m/60) h", "\(m/60) ч")
+}
+
+// Заливка и луна независимы. macOS сама задаёт цвет шаблонной иконки.
+enum CupIcon {
+    static func image(display: Bool, lid: Bool) -> NSImage? {
+        let name = display ? "cup.and.saucer.fill" : "cup.and.saucer"
+        guard let cup = NSImage(systemSymbolName: name, accessibilityDescription: AppIdentity.name) else {
+            return nil
+        }
+        guard lid, let moon = NSImage(systemSymbolName: "moon.fill", accessibilityDescription: nil) else {
+            return cup
+        }
+        let icon = NSImage(size: NSSize(width: 21, height: 18), flipped: false) { _ in
+            cup.draw(in: NSRect(x: 0, y: 0, width: 18, height: 15))
+            moon.draw(in: NSRect(x: 13, y: 10, width: 8, height: 8))
+            return true
+        }
+        icon.isTemplate = true
+        return icon
+    }
 }
 
 extension AppDelegate {
     func refreshInterface() {
         let prefs = UserDefaults.standard
-        window.level = prefs.bool(forKey: "top") ? .floating : .normal
-        if item == nil {
+        window?.level = prefs.bool(forKey: "top") ? .floating : .normal
+        let dock = prefs.flag("dock", default: true)
+        let policy: NSApplication.ActivationPolicy = dock ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        let menu = prefs.flag("showMenu", default: true) || !dock
+        if !menu, let item {
+            NSStatusBar.system.removeStatusItem(item)
+            self.item = nil
+        }
+        if menu && item == nil {
             item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             item?.button?.target = self
             item?.button?.action = #selector(statusItemClicked)
             item?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        let symbol = session.display == nil ? "cup.and.saucer" : "cup.and.saucer.fill"
-        item?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: AppIdentity.name)
-        let hint = session.display == nil ? "Не гасить дисплей" : "Разрешить отключение дисплея"
-        item?.button?.toolTip =
-            hint + " · Правый клик — меню"
-            + (session.phase == .running ? "\nРабота с закрытой крышкой включена" : "")
-        if !window.isVisible && (session.fallback || session.restorationFailed) { show() }
+        if let button = item?.button {
+            let display = session.display != nil
+            let lid = session.phase == .running
+            button.image = CupIcon.image(display: display, lid: lid)
+            var state: String
+            switch (display, lid) {
+            case (false, false): state = tr("Both modes off", "Оба режима выключены")
+            case (true, false): state = tr("Display mode on", "Режим дисплея включён")
+            case (false, true): state = tr("Closed-lid mode on", "Работа с закрытой крышкой включена")
+            case (true, true): state = tr("Both modes on", "Оба режима включены")
+            }
+            if session.phase == .waiting { state = tr("Waiting for authorization", "Ожидание подтверждения") }
+            if session.phase == .stopping {
+                state = tr("Restoring sleep settings", "Восстановление настроек сна")
+            }
+            button.setAccessibilityLabel(AppIdentity.name + " · " + state)
+            button.toolTip = state + "\n" + clickHint + tr(" · Right-click for menu", " · Правый клик — меню")
+        }
+        if session.fallback || session.restorationFailed {
+            session.page = .status
+            if window?.isVisible != true { show() }
+        }
     }
 
-    // Левый клик управляет только дисплеем. Для крышки нужна явная команда.
+    private var clickHint: String {
+        let action = CupAction.selected()
+        switch action {
+        case .display:
+            return session.display == nil
+                ? action.title : tr("Allow display sleep", "Разрешить отключение дисплея")
+        case .window: return action.title
+        case .lid:
+            switch session.phase {
+            case .idle: return action.title
+            case .waiting: return tr("Cancel start", "Отменить запуск")
+            case .running: return tr("Stop closed-lid mode", "Завершить работу с закрытой крышкой")
+            case .stopping: return tr("Restoring sleep settings", "Восстановление настроек сна")
+            }
+        }
+    }
+
     @objc func statusItemClicked() {
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp
@@ -34,7 +94,11 @@ extension AppDelegate {
             let menu = makeStatusMenu()
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY - 4), in: button)
         } else {
-            toggleDisplay()
+            switch CupAction.selected() {
+            case .display: toggleDisplay()
+            case .lid: toggleLid()
+            case .window: show()
+            }
         }
     }
 
@@ -46,12 +110,12 @@ extension AppDelegate {
             entry.target = self
             return entry
         }
-        let display = add("Не гасить дисплей", #selector(toggleDisplay), to: menu)
+        let display = add(tr("Keep display on", "Не гасить дисплей"), #selector(toggleDisplay), to: menu)
         display.state = session.display == nil ? .off : .on
         if let end = session.display?.deadline {
-            _ = add("До " + end.formatted(date: .omitted, time: .shortened), nil, to: menu)
+            _ = add(tr("Until ", "До ") + end.formatted(date: .omitted, time: .shortened), nil, to: menu)
         } else if session.display != nil {
-            _ = add("Бессрочно", nil, to: menu)
+            _ = add(tr("Indefinitely", "Бессрочно"), nil, to: menu)
         }
         let choices = NSMenu()
         let selected = UserDefaults.standard.integer(forKey: "displayMinutes")
@@ -60,21 +124,21 @@ extension AppDelegate {
             choice.tag = m
             choice.state = m == selected ? .on : .off
         }
-        add("Длительность следующего включения", nil, to: menu).submenu = choices
+        add(tr("Next display session", "Длительность следующего включения"), nil, to: menu).submenu = choices
         menu.addItem(.separator())
         let lidTitle: String
         switch session.phase {
-        case .waiting: lidTitle = "Отменить запуск"
-        case .stopping: lidTitle = "Завершение…"
-        case .idle, .running: lidTitle = "Работа с закрытой крышкой"
+        case .waiting: lidTitle = tr("Cancel start", "Отменить запуск")
+        case .stopping: lidTitle = tr("Stopping…", "Завершение…")
+        case .idle, .running: lidTitle = tr("Run with lid closed", "Работа с закрытой крышкой")
         }
         let lid = add(lidTitle, session.phase == .stopping ? nil : #selector(toggleLid), to: menu)
         lid.state = session.phase == .running ? .on : .off
         menu.addItem(.separator())
-        _ = add("Открыть \(AppIdentity.name)", #selector(show), to: menu)
-        _ = add("Журнал событий…", #selector(openJournal), to: menu)
-        _ = add("Настройки…", #selector(settings), to: menu)
-        _ = add("Выйти из \(AppIdentity.name)", #selector(quit), to: menu)
+        _ = add(tr("Open \(AppIdentity.name)", "Открыть \(AppIdentity.name)"), #selector(show), to: menu)
+        _ = add(tr("History…", "Журнал событий…"), #selector(openJournal), to: menu)
+        _ = add(tr("Settings…", "Настройки…"), #selector(settings), to: menu)
+        _ = add(tr("Quit \(AppIdentity.name)", "Выйти из \(AppIdentity.name)"), #selector(quit), to: menu)
         return menu
     }
 
@@ -88,19 +152,21 @@ extension AppDelegate {
     @objc func toggleLid() {
         if session.phase == .idle {
             session.startLid()
-            if session.phase == .idle { show() }
+            if session.phase == .idle {
+                session.page = .status
+                show()
+            }
         } else {
             session.stopLid()
         }
     }
     @objc func openJournal() {
         show()
-        session.settings = false
-        session.showingJournal = true
+        session.page = .history
     }
     @objc func settings() {
         show()
-        session.settings = true
+        session.page = .settings
     }
     @objc func quit() { NSApp.terminate(nil) }
 }

@@ -2,45 +2,76 @@ import AppKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    let session = Session()
-    var window: NSWindow!
+    let session: Session
+    init(session: Session = Session()) { self.session = session }
+    private(set) var window: NSWindow?
     var item: NSStatusItem?
-    var timer: Timer?
+    lazy var background = Background(session)
+    private var lastLanguage = russian
     func applicationDidFinishLaunching(_ notification: Notification) {
         let prefs = UserDefaults.standard
         prefs.register(defaults: [
             "protect": true, "duration": 120, "displayMinutes": 0, "displayThreshold": 15,
         ])
         session.minutes = prefs.integer(forKey: "duration")
-        session.journal.record("\(AppIdentity.name) запущен.")
+        session.journal.record(tr("\(AppIdentity.name) started.", "\(AppIdentity.name) запущен."), .app)
         session.refreshBattery()
         session.checkProtection()
         observeSystemEvents()
         configureMainMenu()
-        configureWindow()
+        session.onModeChange = { [weak self] in
+            self?.refreshInterface()
+            self?.background.configure()
+        }
+        session.visible = false
+        refreshInterface()
+        if !prefs.bool(forKey: "hiddenStart") { show() }
 
-        // Режимы продолжают обновляться и при открытом меню.
-        let clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.session.tick() }
-        RunLoop.main.add(clock, forMode: .common)
-        timer = clock
+        background.start()
+        if prefs.bool(forKey: "autoDisplay") { session.toggleDisplay() }
         if prefs.bool(forKey: "auto") { session.startLid() }
     }
 
-    private func configureWindow() {
-        window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 398, height: 610),
-            styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+    // При скрытом старте меню и защита работают без окна и дерева SwiftUI.
+    // Повторно используем то же окно. Скрытые графики и таймеры отключает MainView.
+    func prepareWindow() -> NSWindow {
+        if let window { return window }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 890, height: 680),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
         window.title = AppIdentity.name
+        window.minSize = NSSize(width: 750, height: 575)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.delegate = self
         window.isReleasedWhenClosed = false
+        window.level = UserDefaults.standard.bool(forKey: "top") ? .floating : .normal
         window.contentView = NSHostingView(
             rootView: MainView(
-                session: session, refreshInterface: { [weak self] in self?.refreshInterface() }))
+                session: session, refreshInterface: { [weak self] in self?.applySettings() }))
         window.center()
-        session.updateMenu = { [weak self] in self?.refreshInterface() }
-        refreshInterface()
-        show()
+        self.window = window
+        return window
     }
+
+    func applySettings() {
+        if lastLanguage != russian {
+            lastLanguage = russian
+            configureMainMenu()
+        }
+        session.refreshBattery()
+        session.tick()
+        refreshInterface()
+        background.configure()
+    }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let window else { return }
+        let visible = window.occlusionState.contains(.visible)
+        if session.visible != visible { session.visible = visible }
+    }
+
+    // MARK: - Меню приложения
 
     private func configureMainMenu() {
         let main = NSMenu()
@@ -48,15 +79,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let edit = NSMenu()
         main.addItem(withTitle: AppIdentity.name, action: nil, keyEquivalent: "").submenu = appMenu
         appMenu.addItem(
-            withTitle: "Скрыть \(AppIdentity.name)", action: #selector(NSApplication.hide(_:)),
+            withTitle: tr("Hide \(AppIdentity.name)", "Скрыть \(AppIdentity.name)"),
+            action: #selector(NSApplication.hide(_:)),
             keyEquivalent: "h")
         appMenu.addItem(
-            withTitle: "Завершить \(AppIdentity.name)", action: #selector(NSApplication.terminate(_:)),
+            withTitle: tr("Quit \(AppIdentity.name)", "Завершить \(AppIdentity.name)"),
+            action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q")
-        edit.title = "Окно"
-        main.addItem(withTitle: "Окно", action: nil, keyEquivalent: "").submenu = edit
-        edit.addItem(withTitle: "Свернуть", action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")
-        edit.addItem(withTitle: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        edit.title = tr("Window", "Окно")
+        main.addItem(withTitle: tr("Window", "Окно"), action: nil, keyEquivalent: "").submenu = edit
+        edit.addItem(
+            withTitle: tr("Minimize", "Свернуть"), action: #selector(NSWindow.miniaturize(_:)),
+            keyEquivalent: "m")
+        edit.addItem(
+            withTitle: tr("Close", "Закрыть"), action: #selector(NSWindow.performClose(_:)),
+            keyEquivalent: "w")
         NSApp.mainMenu = main
     }
 
@@ -76,20 +113,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func thermalChanged(_ notification: Notification) {
-        DispatchQueue.main.async { self.session.checkProtection() }
+        DispatchQueue.main.async { self.session.tick() }
     }
     @objc func workspaceEvent(_ notification: Notification) {
         let name = notification.name
         DispatchQueue.main.async {
             self.session.observeLid(LidMonitor.closed())
             switch name {
-            case NSWorkspace.willSleepNotification: self.session.journal.record("Mac переходит в сон.")
+            case NSWorkspace.willSleepNotification:
+                self.session.journal.record(tr("Mac going to sleep.", "Mac переходит в сон."), .sleep)
             case NSWorkspace.didWakeNotification:
-                self.session.journal.record("Mac вышел из сна.")
+                self.session.journal.record(tr("Mac woke up.", "Mac вышел из сна."), .sleep)
                 self.session.refreshBattery()
-                self.session.checkProtection()
-            case NSWorkspace.screensDidSleepNotification: self.session.journal.record("Дисплей погас.")
-            case NSWorkspace.screensDidWakeNotification: self.session.journal.record("Дисплей включился.")
+                self.session.tick()
+            case NSWorkspace.screensDidSleepNotification:
+                self.session.journal.record(tr("Display turned off.", "Дисплей погас."), .screen)
+            case NSWorkspace.screensDidWakeNotification:
+                self.session.journal.record(tr("Display turned on.", "Дисплей включился."), .screen)
             default: break
             }
         }
@@ -98,12 +138,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Окно и завершение приложения
 
     @objc func show() {
+        let window = prepareWindow()
         if window.isMiniaturized { window.deminiaturize(nil) }
+        session.visible = true
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationWillTerminate(_ notification: Notification) {
-        session.journal.record("Выход из \(AppIdentity.name).")
+        session.journal.record(tr("Quitting \(AppIdentity.name).", "Выход из \(AppIdentity.name)."), .app)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -113,7 +155,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // Крестик скрывает окно. Оба режима по-прежнему доступны через чашку.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        session.settings = false
+        if UserDefaults.standard.bool(forKey: "quitClose") {
+            NSApp.terminate(nil)
+            return false
+        }
+        session.visible = false
         sender.orderOut(nil)
         return false
     }
@@ -128,9 +174,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         session.onIdle = {
             if sleepDisabled() != false {
                 let alert = NSAlert()
-                alert.messageText = "Проверь настройки сна"
+                alert.messageText = tr("Check sleep settings", "Проверьте настройки сна")
                 alert.informativeText =
-                    "Не удалось подтвердить возврат сна. Для ручного восстановления выполни в Терминале sudo pmset -a disablesleep 0"
+                    tr(
+                        "Could not verify sleep restoration. To restore it manually, run sudo pmset -a disablesleep 0 in Terminal.",
+                        "Не удалось подтвердить возврат сна. Для ручного восстановления выполните в Терминале sudo pmset -a disablesleep 0"
+                    )
                 alert.runModal()
             }
             sender.reply(toApplicationShouldTerminate: true)

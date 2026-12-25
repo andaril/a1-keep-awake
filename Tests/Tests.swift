@@ -3,12 +3,94 @@ import Foundation
 @main
 struct Tests {
     static func main() throws {
+        let before = PowerSnapshot(
+            plugged: false,
+            report:
+                "System-wide power settings:\n SleepDisabled 0\n displaysleep 2 (display sleep prevented by app)"
+        )
+        precondition(before.displayMinutes == 2 && before.sleepDisabled == 0)
+        let active = PowerSnapshot(plugged: true, report: " SleepDisabled 1\n displaysleep 0")
+        precondition(active.displayMinutes == 0 && active.sleepDisabled == 1)
+        precondition(PowerSnapshot(plugged: false, report: "—").sleepDisabled == nil)
+        try testHistorySeries()
+        try testBackground()
         testMigration()
         testJournal()
         testProtection()
         testDisplay()
         testLidMonitor()
         try testSleepRestoration()
+    }
+
+    static func testBackground() throws {
+        let suite = UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        precondition(CupAction.selected(in: prefs) == .display)
+        prefs.set(true, forKey: "clickWindow")
+        precondition(CupAction.selected(in: prefs) == .window)
+        for action in CupAction.allCases {
+            prefs.set(action.rawValue, forKey: "cupAction")
+            precondition(CupAction.selected(in: prefs) == action)
+        }
+        let oldLanguage = UserDefaults.standard.object(forKey: "language")
+        defer { UserDefaults.standard.set(oldLanguage, forKey: "language") }
+        for lang in ["en", "ru"] {
+            UserDefaults.standard.set(lang, forKey: "language")
+            precondition(Page.status.title == (lang == "ru" ? "Статус" : "Status"))
+            precondition(Set(Page.allCases.map(\.title)).count == Page.allCases.count)
+            precondition(Page.allCases.compactMap(\.groupTitle).count == 2)
+        }
+        let idle = WorkPlan(prefs, active: false)
+        precondition(idle.sensorSeconds == nil && idle.historySeconds == nil)
+        prefs.set(true, forKey: "temperatureGraph")
+        precondition(WorkPlan(prefs, active: true).historySeconds == nil)
+        prefs.set(true, forKey: "sensors")
+        precondition(WorkPlan(prefs, active: false).historySeconds == nil)
+        let active = WorkPlan(prefs, active: true)
+        precondition(active.sensorSeconds == 30 && active.historySeconds == 300 && active.saveTemperature)
+        prefs.set(false, forKey: "logEnabled")
+        let sensorsOnly = WorkPlan(prefs, active: true)
+        precondition(sensorsOnly.sensorSeconds == 30 && sensorsOnly.historySeconds == nil)
+        prefs.set(false, forKey: "sensors")
+        prefs.set(true, forKey: "batteryGraph")
+        prefs.set(true, forKey: "logEnabled")
+        let battery = WorkPlan(prefs, active: true)
+        precondition(battery.saveBattery && !battery.saveTemperature && battery.sensorSeconds == nil)
+        var limits = Thresholds()
+        let now = Date()
+        func check(_ seconds: Double, _ reading: Double?) -> String? {
+            limits.exceeded(
+                reading.map { ["NAND": $0] } ?? [:], limits: ["NAND": 60], delay: 15,
+                now: now.addingTimeInterval(seconds))
+        }
+        precondition(check(0, 61) == nil && check(15, nil) == nil && check(16, 60) == nil)
+        precondition(check(31, 60) == "NAND" && check(32, 59) == nil)
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let file = path.appendingPathComponent("events.sqlite")
+        let journal = Journal(store: prefs, file: file)
+        prefs.set(false, forKey: "logEnabled")
+        journal.record("ignored")
+        journal.sample(["%": 90])
+        precondition(!FileManager.default.fileExists(atPath: file.path))
+        prefs.set(true, forKey: "logEnabled")
+        let old = Event(id: UUID(), date: now, text: "legacy")
+        prefs.set(try JSONEncoder().encode([old]), forKey: "awakeHistory")
+        prefs.set(false, forKey: EventKind.lid.key)
+        journal.record("ignored", .lid)
+        journal.record("kept", .power)
+        journal.sample(["%": 80])
+        journal.close()
+        precondition(journal.entries.count == 3 && journal.entries.last?.text == "legacy")
+        precondition(journal.fetch(samplesOnly: true).first?.readings?["%"] == 80)
+        prefs.set(false, forKey: "logEnabled")
+        journal.record("off")
+        journal.sample(["%": 70])
+        precondition(journal.entries.count == 3)
+        journal.clear()
+        precondition(journal.entries.isEmpty)
+        print("Проверены языки, отключение модулей, SQLite, перенос истории и пороги датчиков")
     }
 
     static func testMigration() {

@@ -9,16 +9,31 @@ enum Phase { case idle, waiting, running, stopping }
 /// Общее состояние окна и меню. Все обновления выполняются на главном потоке.
 final class Session: ObservableObject {
     let journal: Journal
-    @Published var settings = false
-    @Published var showingJournal = false
-    var updateMenu: () -> Void = {}
+    @Published var page = Page.status
+    @Published var visible = true
+    @Published var readings = [String: Double]()
+    @Published var thermalState = ProcessInfo.processInfo.thermalState
+    @Published var sensorWarning = ""
+    var sensorBlock = false
+    var started: Date?
+    // Оба режима разделяют снимок до первого включения, даже если один завершился раньше.
+    @Published private(set) var baseline: PowerSnapshot?
+    private func captureBaseline() {
+        guard display == nil, phase == .idle else { return }
+        baseline = PowerSnapshot(plugged: plugged)
+    }
+    var displayStarted: Date?
+    var active: Bool { display != nil || phase == .running || phase == .waiting }
+    var nextDeadline: Date? { [display?.deadline, phase == .running ? until : nil].compactMap { $0 }.min() }
+    // Синхронизирует меню и расписание фоновых задач при смене режима.
+    var onModeChange: () -> Void = {}
     var onIdle: (() -> Void)?
 
     // Предыдущие значения нужны, чтобы не дублировать события на каждом тике.
-    private var lastLid: Bool?
+    @Published private(set) var lastLid: Bool?
     private var lastPower: Bool?
     private var lastThermal: ProcessInfo.ThermalState?
-    private var ticks = 0
+    private var lastSleepCheck = Date.distantPast
     @Published var percent: Int?
     @Published var plugged = false
 
@@ -29,28 +44,24 @@ final class Session: ObservableObject {
 
     @Published var phase = Phase.idle
     @Published var minutes = 120
-    @Published var remaining = 0
     @Published var message = ""
     @Published var fallback = false
     private(set) var restorationFailed = false
     private let sleepGuard = SleepGuard()
-    private var until: Date?
+    private(set) var until: Date?
     private var assertion: NSObjectProtocol?
     private var passwordMode = false
     private var lid = LidMonitor()
 
     init(journal: Journal = Journal()) { self.journal = journal }
 
-    // MARK: - Обновление состояния раз в секунду
-
+    // Вызывается по событиям IOKit и в момент истечения таймера.
     func tick() {
-        ticks += 1
-        if ticks % 5 == 0 || UserDefaults.standard.bool(forKey: "onlyAC") { refreshBattery() }
         let closed = LidMonitor.closed()
         observeLid(closed)
         checkProtection()
         // Сначала снимаем запрет гасить дисплей, затем обрабатываем закрытие крышки.
-        updateDisplay()
+        updateDisplay(closed: closed)
         updateLidSession(closed: closed)
     }
 
@@ -59,7 +70,10 @@ final class Session: ObservableObject {
     func refreshBattery() {
         defer {
             if lastPower != plugged {
-                journal.record(plugged ? "Питание от сети." : "Питание от аккумулятора.")
+                journal.record(
+                    plugged
+                        ? tr("Connected to power.", "Питание от сети.")
+                        : tr("Running on battery.", "Питание от аккумулятора."), .power)
                 lastPower = plugged
             }
         }
@@ -70,15 +84,18 @@ final class Session: ObservableObject {
             guard let d = IOPSGetPowerSourceDescription(info, item)?.takeUnretainedValue() as? [String: Any],
                 d["Type"] as? String == "InternalBattery"
             else { continue }
-            percent = d["Current Capacity"] as? Int
-            plugged = d["Power Source State"] as? String == "AC Power"
+            // IOKit сообщает и о других изменениях батареи. Лишняя публикация обновляет всё окно.
+            let charge = d["Current Capacity"] as? Int
+            let connected = d["Power Source State"] as? String == "AC Power"
+            if percent != charge { percent = charge }
+            if plugged != connected { plugged = connected }
         }
     }
 
     static func restriction(thermal: ProcessInfo.ThermalState, plugged: Bool, onlyAC: Bool) -> String? {
-        if thermal == .critical { return "Критический нагрев Mac." }
-        if thermal == .serious { return "Сильный нагрев Mac." }
-        if onlyAC && !plugged { return "Нужно питание от сети." }
+        if thermal == .critical { return tr("Critical thermal state.", "Критический нагрев Mac.") }
+        if thermal == .serious { return tr("High thermal load.", "Сильный нагрев Mac.") }
+        if onlyAC && !plugged { return tr("AC power required.", "Нужно питание от сети.") }
         return nil
     }
 
@@ -87,25 +104,43 @@ final class Session: ObservableObject {
         thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState,
         onlyAC: Bool = UserDefaults.standard.bool(forKey: "onlyAC")
     ) -> String? {
+        if thermal != thermalState { thermalState = thermal }
+        let preferences = UserDefaults.standard
         if thermal != lastThermal {
             if let reason = Self.restriction(thermal: thermal, plugged: true, onlyAC: false) {
-                journal.record(reason)
+                journal.record(reason, .heat)
             } else if lastThermal == .serious || lastThermal == .critical {
-                journal.record("Нагрев снизился до допустимого уровня.")
+                journal.record(
+                    tr("Thermal state returned to a safe range.", "Нагрев снизился до допустимого уровня."),
+                    .heat)
             }
             lastThermal = thermal
         }
-        guard let reason = Self.restriction(thermal: thermal, plugged: plugged, onlyAC: onlyAC) else {
-            return nil
+        let heat =
+            preferences.flag("systemProtection", default: true)
+            ? Self.restriction(thermal: thermal, plugged: true, onlyAC: false) : nil
+        let ac = tr("AC power required.", "Нужно питание от сети.")
+        let common = heat ?? (onlyAC && !plugged ? ac : nil)
+        let displayReason = common ?? (!plugged && preferences.bool(forKey: "displayAC") ? ac : nil)
+        let lidReason = common ?? (!plugged && preferences.bool(forKey: "lidAC") ? ac : nil)
+        if let reason = display != nil ? displayReason : nil {
+            journal.record(reason, .protection)
+        } else if let reason = lidReason, phase == .running || phase == .waiting {
+            journal.record(reason, .protection)
         }
-        if display != nil { endDisplay(reason) }
-        if phase == .running || phase == .waiting { stopLid(reason) }
-        return reason
+        if let displayReason, display != nil { endDisplay(displayReason) }
+        if let lidReason, phase == .running || phase == .waiting { stopLid(lidReason) }
+        return common
     }
 
     func observeLid(_ closed: Bool?) {
         guard let closed, closed != lastLid else { return }
-        journal.record(closed ? "Крышка закрыта." : "Крышка открыта.")
+        if lastLid == true && !closed && phase == .running && UserDefaults.standard.bool(forKey: "stopOnOpen")
+        {
+            stopLid(tr("Lid opened.", "Крышка открыта."))
+        }
+        journal.record(
+            closed ? tr("Lid closed.", "Крышка закрыта.") : tr("Lid opened.", "Крышка открыта."), .lid)
         lastLid = closed
     }
 
@@ -122,46 +157,58 @@ final class Session: ObservableObject {
             return
         }
         refreshBattery()
-        if let reason = checkProtection() ?? (displayLow ? "Низкий заряд. Подключи питание." : nil) {
+        let individual =
+            !plugged && UserDefaults.standard.bool(forKey: "displayAC")
+            ? tr("AC power required.", "Нужно питание от сети.") : nil
+        if let reason = checkProtection() ?? individual
+            ?? (sensorBlock && UserDefaults.standard.integer(forKey: "sensorAction") == 0
+                ? sensorWarning : nil)
+            ?? (displayLow ? tr("Low battery. Connect power.", "Низкий заряд. Подключите питание.") : nil)
+        {
             displayMessage = reason
-            journal.record("Дисплей — запуск отклонён. " + reason)
-            updateMenu()
+            journal.record(tr("Display mode unavailable. ", "Дисплей — запуск отклонён. ") + reason)
+            onModeChange()
             return
         }
         displayMessage = ""
+        captureBaseline()
+        displayStarted = Date()
         display = DisplaySession(minutes: UserDefaults.standard.integer(forKey: "displayMinutes"))
-        journal.record("Включён режим «Не гасить дисплей».")
-        syncDisplay()
-        updateMenu()
+        journal.record(tr("Keep display on enabled.", "Включён режим «Не гасить дисплей»."))
+        syncDisplay(closed: LidMonitor.closed())
+        onModeChange()
     }
 
     func endDisplay(_ reason: String = "") {
         guard display != nil else { return }
-        journal.record("Выключен режим «Не гасить дисплей». " + reason)
+        journal.record(tr("Keep display on disabled. ", "Выключен режим «Не гасить дисплей». ") + reason)
         display = nil
         displayMessage = reason
         syncDisplay()
-        updateMenu()
+        onModeChange()
     }
 
-    private func updateDisplay() {
+    private func updateDisplay(closed: Bool?) {
         if let display {
             if displayLow {
-                endDisplay("Режим дисплея выключен при низком заряде.")
+                journal.record(
+                    tr("Display battery limit reached.", "Достигнут порог заряда для дисплея."), .protection)
+                endDisplay(
+                    tr("Display mode ended due to low battery.", "Режим дисплея выключен при низком заряде."))
             } else if display.expired(at: Date()) {
-                endDisplay("Таймер дисплея завершён.")
+                endDisplay(tr("Display timer expired.", "Таймер дисплея завершён."))
             } else {
-                syncDisplay()
+                syncDisplay(closed: closed)
             }
         }
     }
 
     // При закрытии крышки снимаем запрет до вызова displaysleepnow.
-    private func syncDisplay() {
-        let suspend = display != nil && LidMonitor.closed() == true
+    private func syncDisplay(closed: Bool? = nil) {
+        let suspend = display != nil && closed == true
         if paused != suspend {
             paused = suspend
-            updateMenu()
+            onModeChange()
         }
         if display == nil || suspend {
             if let displayAssertion { ProcessInfo.processInfo.endActivity(displayAssertion) }
@@ -169,18 +216,21 @@ final class Session: ObservableObject {
         } else if displayAssertion == nil {
             displayAssertion = ProcessInfo.processInfo.beginActivity(
                 options: [.idleDisplaySleepDisabled, .userInitiatedAllowingIdleSystemSleep],
-                reason: "\(AppIdentity.name) — не гасить дисплей")
+                reason: tr("\(AppIdentity.name) — keep display on", "\(AppIdentity.name) — не гасить дисплей")
+            )
         }
     }
 
     // MARK: - Работа с закрытой крышкой
 
     var lidBatteryLow: Bool {
-        !plugged && (percent ?? 100) <= 15 && UserDefaults.standard.bool(forKey: "protect")
+        !plugged && (percent ?? 100) <= UserDefaults.standard.number("lidThreshold", 15)
+            && UserDefaults.standard.bool(forKey: "protect")
     }
     var clock: String {
         if minutes == 0 { return "∞" }
-        let seconds = phase == .idle || phase == .waiting ? minutes * 60 : remaining
+        // Меню запрашивает остаток при открытии. Окно обновляет только видимый счётчик.
+        let seconds = until.map { max(0, Int(ceil($0.timeIntervalSinceNow))) } ?? minutes * 60
         return String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     }
 
@@ -191,45 +241,59 @@ final class Session: ObservableObject {
         restorationFailed = false
         message = ""
         defer {
-            if phase == .idle && !message.isEmpty { journal.record("Режим крышки не запущен. " + message) }
+            if phase == .idle && !message.isEmpty {
+                journal.record(tr("Closed-lid mode unavailable. ", "Режим крышки не запущен. ") + message)
+            }
         }
         if let reason = checkProtection() {
             message = reason
             return
         }
+        if !plugged && UserDefaults.standard.bool(forKey: "lidAC") {
+            message = tr("AC power required.", "Нужно питание от сети.")
+            return
+        }
+        if sensorBlock && UserDefaults.standard.integer(forKey: "sensorAction") != 2 {
+            message = sensorWarning
+            return
+        }
         guard !lidBatteryLow else {
-            message = "Заряд 15% или ниже. Подключи питание."
+            message = tr("Low battery. Connect power.", "Низкий заряд. Подключите питание.")
             return
         }
         guard let disabled = sleepDisabled() else {
-            message = "Не удалось прочитать параметры сна."
+            message = tr("Unable to read sleep settings.", "Не удалось прочитать параметры сна.")
             return
         }
         guard !disabled else {
-            message = "Сон уже отключён вне \(AppIdentity.name). Настройки не изменены."
+            message = tr(
+                "Sleep is already disabled outside \(AppIdentity.name). Settings unchanged.",
+                "Сон уже отключён вне \(AppIdentity.name). Настройки не изменены.")
             return
         }
+        captureBaseline()
         passwordMode = password
         do {
             try sleepGuard.launch(password: password) { [weak self] status in
                 self?.finished(status)
             }
             phase = .waiting
-            journal.record("Запрошен запуск режима закрытой крышки.")
-            updateMenu()
+            journal.record(
+                tr("Closed-lid authorization requested.", "Запрошен запуск режима закрытой крышки."))
+            onModeChange()
         } catch {
             sleepGuard.releaseChannel()
-            message = "Не удалось запустить процесс сеанса."
+            message = tr("Could not start the session helper.", "Не удалось запустить процесс сеанса.")
         }
     }
 
     func stopLid(_ reason: String = "") {
         guard phase == .running || phase == .waiting else { return }
-        journal.record("Завершение режима закрытой крышки. " + reason)
+        journal.record(tr("Ending closed-lid mode. ", "Завершение режима закрытой крышки. ") + reason)
         message = reason
         phase = .stopping
         sleepGuard.releaseChannel()
-        updateMenu()
+        onModeChange()
     }
 
     private func finished(_ code: Int32) {
@@ -237,25 +301,32 @@ final class Session: ObservableObject {
         if let assertion { ProcessInfo.processInfo.endActivity(assertion) }
         assertion = nil
         let restored = sleepDisabled() == false
+        journal.record("SleepGuard · exit \(code) · restored \(restored)", .diagnostic)
         restorationFailed = !restored
         if !restored {
-            message = "Проверь режим сна в Терминале командой pmset -g. Возврат сна не подтверждён."
+            message = tr(
+                "Check pmset -g in Terminal. Could not confirm sleep restoration.",
+                "Проверьте режим сна в Терминале командой pmset -g. Возврат сна не подтверждён.")
         } else if phase == .waiting {
             fallback = !passwordMode && code == 1
             message =
                 fallback
-                ? "Touch ID не сработал или запрос отменён."
-                : "Авторизация отменена или macOS не разрешила отключить сон."
+                ? tr("Touch ID failed or was cancelled.", "Touch ID не сработал или запрос отменён.")
+                : tr(
+                    "Authorization cancelled or macOS denied the request.",
+                    "Авторизация отменена или macOS не разрешила отключить сон.")
         } else if phase == .running || code != 0 {
-            message = "Сеанс прерван. Запрет сна снят."
+            message = tr("Session interrupted. Sleep is allowed again.", "Сеанс прерван. Запрет сна снят.")
         } else if message.isEmpty {
-            message = "Режим закрытой крышки выключен."
+            message = tr("Closed-lid mode disabled.", "Режим закрытой крышки выключен.")
         }
         journal.record(
             restored && phase == .stopping && code == 0
-                ? "Системный запрет сна снят." : message)
+                ? tr("System sleep restriction removed.", "Системный запрет сна снят.") : message)
+        until = nil
+        started = nil
         phase = .idle
-        updateMenu()
+        onModeChange()
         onIdle?()
     }
 
@@ -264,31 +335,37 @@ final class Session: ObservableObject {
     private func updateLidSession(closed: Bool?) {
         if phase == .waiting && sleepDisabled() == true {
             phase = .running
-            journal.record("Включена работа с закрытой крышкой.")
+            journal.record(tr("Closed-lid mode enabled.", "Включена работа с закрытой крышкой."))
             lid = LidMonitor()
+            started = Date()
+            lastSleepCheck = Date()
             until = minutes == 0 ? nil : Date().addingTimeInterval(Double(minutes * 60))
             let options: ProcessInfo.ActivityOptions = [.userInitiated, .idleSystemSleepDisabled]
             assertion = ProcessInfo.processInfo.beginActivity(
-                options: options, reason: "Сеанс \(AppIdentity.name)")
-            updateMenu()
+                options: options, reason: tr("\(AppIdentity.name) session", "Сеанс \(AppIdentity.name)"))
+            onModeChange()
         }
         guard phase == .running else { return }
-        if let until {
-            remaining = max(0, Int(ceil(until.timeIntervalSinceNow)))
-            if remaining == 0 {
-                stopLid("Истёк таймер режима крышки.")
+        if let until, until <= Date() {
+            stopLid(tr("Closed-lid timer expired.", "Истёк таймер режима крышки."))
+            return
+        }
+        if lidBatteryLow {
+            journal.record(
+                tr("Closed-lid battery limit reached.", "Достигнут порог заряда для крышки."), .protection)
+            stopLid(tr("Session ended due to low battery.", "Сеанс завершён при низком заряде."))
+            return
+        }
+        if Date().timeIntervalSince(lastSleepCheck) >= 60 {
+            lastSleepCheck = Date()
+            if sleepDisabled() == false {
+                stopLid(tr("The system allowed sleep again.", "Система снова разрешила сон."))
                 return
             }
         }
-        if lidBatteryLow {
-            stopLid("Сеанс завершён при низком заряде.")
-            return
-        }
-        if ticks % 10 == 0 && sleepDisabled() == false {
-            stopLid("Система снова разрешила сон.")
-            return
-        }
-        if lid.shouldSleep(closed: closed, internalOnly: LidMonitor.onlyInternalAwake()) {
+        if UserDefaults.standard.flag("dimLid", default: true),
+            lid.shouldSleep(closed: closed, internalOnly: LidMonitor.onlyInternalAwake())
+        {
             sleepDisplay()
         }
     }
@@ -301,13 +378,16 @@ final class Session: ObservableObject {
             try display.run()
             display.waitUntilExit()
             if display.terminationStatus != 0 {
-                message = "Не удалось погасить дисплей."
+                message = tr("Could not turn off the display.", "Не удалось погасить дисплей.")
                 journal.record(message)
             } else {
-                journal.record("Отправлена команда погасить дисплей.")
+                journal.record(
+                    tr("Sent display sleep request.", "Отправлена команда погасить дисплей."), .screen)
             }
         } catch {
-            message = "Не удалось запустить pmset для отключения дисплея."
+            message = tr(
+                "Could not run pmset to turn off the display.",
+                "Не удалось запустить pmset для отключения дисплея.")
             journal.record(message)
         }
     }

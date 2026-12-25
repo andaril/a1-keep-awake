@@ -1,134 +1,78 @@
 import SwiftUI
 
+let lavender = Color(red: 0.43, green: 0.39, blue: 0.86)
+
+/// Оболочка приложения отвечает за навигацию. Модели экранов живут только в открытом разделе.
 struct MainView: View {
     @ObservedObject var session: Session
     let refreshInterface: () -> Void
-    var idle: Bool { session.phase == .idle }
-    var running: Bool { session.phase == .running }
-    var accent: Color { running ? .mint : .orange }
-    var title: String {
-        switch session.phase {
-        case .idle: return "Работа с закрытой крышкой"
-        case .waiting: return "Подтверди запуск"
-        case .running: return "Можно закрыть крышку"
-        case .stopping: return "Завершаю сеанс…"
-        }
-    }
+    @AppStorage("language") var language = "auto"
+    @AppStorage("theme") var theme = "auto"
 
     var body: some View {
-        VStack(spacing: 14) {
-            displayControls
-            lidProgress
-            durationPicker
-            lidControls
-            Divider()
-            footer
-        }.padding(22).frame(width: 398, height: 610)
-            .sheet(isPresented: $session.showingJournal) { JournalView(journal: session.journal) }
-            .background(
-                LinearGradient(colors: [accent.opacity(0.09), .clear], startPoint: .top, endPoint: .center)
-            )
-            .onChange(of: session.minutes) { _, v in UserDefaults.standard.set(v, forKey: "duration") }
-    }
-
-    private var displayControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: Binding(get: { session.display != nil }, set: { _ in session.toggleDisplay() })) {
-                Label("Не гасить дисплей", systemImage: "display").font(.headline)
-            }.toggleStyle(.switch)
-            HStack {
-                if session.paused {
-                    Text("Пауза до открытия крышки")
-                } else if let end = session.display?.deadline {
-                    Text("До \(end, style: .time)")
-                } else if session.display != nil {
-                    Text("Бессрочно")
-                } else if !session.displayMessage.isEmpty {
-                    Text(session.displayMessage)
-                } else {
-                    Text("Дисплей гаснет как обычно")
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 44, height: 44)
+                Text(AppIdentity.name).font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .padding(.leading, 6).padding(.bottom, 4)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Page.allCases) { page in
+                            if let title = page.groupTitle {
+                                Text(title).font(.caption.bold()).foregroundStyle(.secondary).padding(
+                                    .leading, 10
+                                ).padding(.top, 9)
+                            }
+                            let selected = page == session.page
+                            Button {
+                                session.page = page
+                            } label: {
+                                HStack(spacing: 11) {
+                                    Image(systemName: page.symbol).frame(width: 20).font(
+                                        .system(size: 15, weight: .medium))
+                                    Text(page.title).fontWeight(selected ? .semibold : .regular)
+                                    Spacer()
+                                }.padding(.horizontal, 11).frame(height: 32)
+                                    .foregroundStyle(selected ? Color.white : Color.primary)
+                                    .background(
+                                        selected ? lavender : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 10)
+                                    )
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
                 }
-                Spacer()
-                Button("Настроить") { session.settings = true }.buttonStyle(.link)
-            }.font(.callout).foregroundStyle(.secondary)
-        }.padding(14).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    @ViewBuilder private var lidProgress: some View {
-        ZStack {
-            Circle().stroke(accent.opacity(0.14), lineWidth: 5)
-            Circle().trim(
-                from: 0,
-                to: running && session.minutes > 0
-                    ? CGFloat(session.remaining) / CGFloat(session.minutes * 60) : 1
-            )
-            .stroke(accent.gradient, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-            .rotationEffect(.degrees(-90))
-            Image(systemName: "cup.and.saucer.fill").font(.system(size: 36)).foregroundStyle(accent.gradient)
-        }.frame(width: 74, height: 74)
-        VStack(spacing: 6) {
-            Text(title).font(.system(size: 20, weight: .semibold, design: .rounded))
-            Text(session.clock).font(.system(size: 48, weight: .medium, design: .rounded)).monospacedDigit()
-            Text(session.minutes == 0 ? "Без ограничения времени" : running ? "Осталось" : "Длительность")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var durationPicker: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 8) {
-            ForEach([30, 60, 120, 240, 480, 0], id: \.self) { m in
-                Button {
-                    session.minutes = m
-                } label: {
-                    Text(m == 0 ? "∞" : m == 30 ? "30 мин" : "\(m/60) ч")
-                        .font(.system(size: m == 0 ? 21 : 14, weight: .medium))
-                        .frame(maxWidth: .infinity).frame(height: 34)
-                        .background(
-                            session.minutes == m ? accent.opacity(0.18) : Color.primary.opacity(0.05),
-                            in: RoundedRectangle(cornerRadius: 10)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10).stroke(session.minutes == m ? accent : .clear)
-                        )
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
-        }.disabled(!idle)
-    }
-
-    @ViewBuilder private var lidControls: some View {
-        Button {
-            if idle { session.startLid() } else { session.stopLid() }
-        } label: {
-            Text(idle ? "Включить работу с закрытой крышкой" : running ? "Завершить сеанс" : "Отменить")
-                .fontWeight(.semibold).frame(maxWidth: .infinity).frame(height: 30)
-        }.buttonStyle(.borderedProminent).controlSize(.large).disabled(session.phase == .stopping)
-        if session.fallback { Button("Войти через системное окно…") { session.startLid(password: true) } }
-        Text(session.message.isEmpty ? "Крестик скрывает окно. Для выхода нажми ⌘Q." : session.message)
-            .foregroundStyle(.secondary).font(.callout).multilineTextAlignment(.center).frame(height: 38)
-    }
-
-    private var footer: some View {
-        HStack {
-            Image(systemName: session.plugged ? "bolt.fill" : "battery.50percent")
-            Text(session.percent.map { "\($0) %" } ?? "—")
-            Spacer()
-            Button {
-                session.showingJournal = true
-            } label: {
-                Label("Журнал", systemImage: "clock.arrow.circlepath")
-            }
-            .buttonStyle(.plain)
-            Spacer()
-            Button {
-                session.settings.toggle()
-            } label: {
-                Image(systemName: "gearshape").font(.title3)
-            }
-            .buttonStyle(.plain).help("Настройки").popover(isPresented: $session.settings, arrowEdge: .bottom)
-            {
-                SettingsView(session: session, refreshInterface: refreshInterface)
-            }
-        }.foregroundStyle(.secondary)
+                HStack {
+                    Image(systemName: session.plugged ? "bolt.fill" : "battery.50percent")
+                    Text(session.percent.map { "\($0)%" } ?? "—")
+                    Spacer()
+                    Text(
+                        "v"
+                            + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+                                as? String ?? ""))
+                }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
+            }.padding(.horizontal, 14).padding(.top, 40).padding(.bottom, 18).frame(width: 214)
+                .background(.ultraThinMaterial)
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(session.page.title).font(.system(size: 24, weight: .bold, design: .rounded)).padding(
+                    .horizontal, 24
+                ).padding(.top, 28).padding(.bottom, 10)
+                switch session.page {
+                case .status: StatusView(session: session)
+                case .settings, .modes, .temperature, .logging:
+                    SettingsView(session: session, refreshInterface: refreshInterface).id(session.page)
+                case .guide: GuideView()
+                case .history: if session.visible { JournalView(journal: session.journal) }
+                case .help, .blockers, .commands, .about:
+                    if session.visible { HelpView(page: session.page).id(session.page) }
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color(nsColor: .windowBackgroundColor))
+        }.ignoresSafeArea().tint(lavender)
+            .environment(\.locale, Locale(identifier: russian ? "ru" : "en"))
+            .preferredColorScheme(theme == "auto" ? nil : theme == "dark" ? .dark : .light)
+            .id(language)
     }
 }
