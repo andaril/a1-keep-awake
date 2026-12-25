@@ -74,7 +74,7 @@ struct StatusView: View {
                     Label(
                         tr("Run with lid closed", "Работа с закрытой крышкой"), systemImage: "laptopcomputer"
                     ).font(.headline)
-                }.disabled(session.phase == .stopping || session.preparingAccess)
+                }.disabled(session.phase == .stopping || session.preparingAccess || session.recovering)
                 if session.preparingAccess { Text(tr("Waiting for authorization", "Ожидание подтверждения")) }
                 if running {
                     clock(session.until, session.started)

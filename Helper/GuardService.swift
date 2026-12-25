@@ -7,7 +7,7 @@ struct GuardService {
     let state: () -> Bool?
     let change: (Bool) -> Bool
 
-    func run(path: String, parent: pid_t, ttl: Int) -> Int32 {
+    func run(path: String, parent: pid_t, ttl: Int, recoveryOnly: Bool = false) -> Int32 {
         let parts = path.split(separator: "/")
         guard parts.count == 4, let uuid = UUID(uuidString: String(parts[2].dropFirst(3))),
             path == "/private/tmp/a1-\(uuid.uuidString)/control", parent > 1
@@ -38,6 +38,15 @@ struct GuardService {
         }
         defer { for source in signals { source.cancel() } }
         signal(SIGPIPE, SIG_IGN)
+        if recoveryOnly {
+            // Отдельная авторизация позволяет только снять запрет, ровно один раз.
+            // Снимок пользователя и его содержимое процесс root не читает.
+            var byte: UInt8 = 0
+            guard read(fd, &byte, 1) == 1, byte == GuardCommand.recover.rawValue else { return 24 }
+            guard let disabled = state() else { return 10 }
+            if !disabled { return 0 }
+            return change(false) ? 0 : 12
+        }
         return serve(fd, ttl: ttl)
     }
 

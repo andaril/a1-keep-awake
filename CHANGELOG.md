@@ -6,6 +6,8 @@
 
 ### Added
 
+- Recovery shows the original sleep lock and lets you restore sleep after an interrupted session.
+
 - Independent display and closed-lid sessions with timers, battery cutoffs and AC-only options.
 - English and Russian interfaces, menu bar controls, a power settings reference and a comparison of sleep settings.
 - System thermal protection, optional sensor thresholds, local event history, charts and CSV export.
@@ -28,6 +30,8 @@
 ## Ещё не выпущено
 
 ### Добавлено
+
+- Раздел «Восстановление» показывает исходный запрет сна и позволяет вернуть сон после сбоя.
 
 - Два независимых режима для дисплея и закрытой крышки с таймерами, порогами заряда и ограничением работы от сети.
 - Интерфейс на русском и английском языках, управление из строки меню, справочник параметров питания и сравнение настроек сна.

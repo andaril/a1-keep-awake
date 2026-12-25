@@ -28,14 +28,10 @@ struct GuideView: View {
                         "Each mode has its own timer. When it ends, the app releases its sleep restriction.",
                         "У каждого режима свой таймер. По его окончании приложение снимает соответствующий запрет сна."
                     ))
-                DisclosureGroup(tr("Restore sleep after a crash", "Как восстановить сон после сбоя")) {
-                    Text(
-                        tr(
-                            "Run pmset -g in Terminal. Use the command below only if SleepDisabled is 1 and no other app needs it.",
-                            "В Терминале выполните pmset -g. Используйте команду ниже, только если SleepDisabled равен 1 и другим приложениям запрет сна не нужен."
-                        ))
-                    Text("sudo pmset -a disablesleep 0").font(.body.monospaced()).textSelection(.enabled)
-                }
+                Text(
+                    tr(
+                        "After an interrupted session, open Settings → Recovery to check the system sleep lock.",
+                        "Если сеанс прервался, проверьте запрет сна в разделе «Настройки → Восстановление»."))
             }
         }.formStyle(.grouped)
     }

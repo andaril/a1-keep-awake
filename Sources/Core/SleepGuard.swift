@@ -34,11 +34,13 @@ final class SleepGuard {
         first: GuardCommand = .start, password: Bool, policy: AccessPolicy, receive: @escaping (Event) -> Void
     ) throws {
         if let channel, channel.connected {
+            guard first != .recover else { throw POSIXError(.EBUSY) }
             channel.send(first)
             return
         }
         let link = try GuardChannel()
-        let task = try HelperLaunch.process(password: password, socketPath: link.path, policy: policy)
+        let task = try HelperLaunch.process(
+            password: password, socketPath: link.path, policy: policy, recoveryOnly: first == .recover)
         try run(task, first: first, link: link, policy: policy, receive: receive)
     }
 

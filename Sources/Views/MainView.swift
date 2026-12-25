@@ -63,6 +63,7 @@ struct MainView: View {
                 case .status: StatusView(session: session)
                 case .settings, .modes, .temperature, .logging:
                     SettingsView(session: session, refreshInterface: refreshInterface).id(session.page)
+                case .recovery: RecoveryView(session: session)
                 case .guide: GuideView()
                 case .history: if session.visible { JournalView(journal: session.journal) }
                 case .help, .blockers, .commands, .about:

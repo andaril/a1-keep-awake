@@ -25,10 +25,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.background.configure()
         }
         session.visible = false
-        if prefs.bool(forKey: "hiddenStart") { updateAppIcons() } else { show() }
+        session.inspectRecovery()
+        let interrupted = session.recovery.pending
+        if interrupted { session.page = .recovery }
+        if !interrupted && prefs.bool(forKey: "hiddenStart") { updateAppIcons() } else { show() }
 
         background.start()
         if prefs.bool(forKey: "autoDisplay") { session.toggleDisplay() }
+        guard !interrupted else { return }
         if prefs.bool(forKey: "auto") {
             session.startLid()
         } else if AccessPolicy.current == .atLaunch {

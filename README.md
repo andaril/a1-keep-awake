@@ -67,7 +67,7 @@ If you received a ZIP, verify its source before opening it. Extract the app, mov
 
 ## Why does the app ask for `sudo`?
 
-**Only closed-lid mode needs administrator privileges.** That includes a request at launch if you enable that option. Display mode uses a [temporary macOS activity](Sources/Core/Session.swift#L216-L232). Reading power settings, monitoring sensors and viewing history do not require `sudo`.
+**Closed-lid mode and manual sleep recovery require administrator privileges.** That includes a request at launch if you enable that option. Display mode uses a [temporary macOS activity](Sources/Core/Session.swift#L275-L291). Reading power settings, monitoring sensors and viewing history do not require `sudo`.
 
 Choose a policy in **Settings → Modes → Closed-lid authorization**.
 
@@ -80,11 +80,19 @@ Choose a policy in **Settings → Modes → Closed-lid authorization**.
 
 **Stopping the mode restores normal sleep immediately.** During the selected interval, a privileged helper stays in memory so the app can disable sleep again without another prompt. Expiry leaves a running session alone. **Revoke access** ends both the closed-lid session and the helper. Stop the mode before changing the policy. Only the policy preference survives quitting.
 
-- [sudo and system authorization](Sources/Core/HelperLaunch.swift#L27-L57). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
+- [sudo and system authorization](Sources/Core/HelperLaunch.swift#L27-L59). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
 - [Swift helper](Helper/main.swift). The helper checks that sleep is allowed before running `pmset -a disablesleep 1`. This affects the **whole Mac** on all power sources. The display timeout and power mode remain unchanged.
-- [Restoring sleep](Sources/Core/Session.swift#L350-L395). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
+- [Restoring sleep](Sources/Core/Session.swift#L420-L467). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
 
 Avoid changing `disablesleep` in another utility during a session. Power loss or forcibly terminating the helper can interrupt recovery.
+
+### Recovery after an interruption
+
+Open **Settings → Recovery** to compare the current system sleep lock with the first successful check. For existing installations, this starts with the first launch of a version that supports recovery. The snapshot lives in `~/Library/Application Support/net.andaril.keepawake/sleep-recovery.json` and survives resetting app preferences.
+
+If the lock remains after an interrupted session, the app opens Recovery and skips automatic closed-lid startup. Check that no other utility needs the lock. Click **Restore sleep…** and confirm. The app requests separate authorization and verifies the result.
+
+Recovery can only clear `SleepDisabled` on AC and battery. It never imposes a sleep lock or changes display timers or power modes. If sleep was already disabled at the first check, recovery requires a recorded unfinished session that started with sleep allowed.
 
 ### If the Mac still won’t sleep
 
@@ -114,7 +122,7 @@ The app has no telemetry, analytics SDK or automatic uploads. Events and optiona
 
 1. Export any history you want to keep. Disable **General → Open at login**. Stop both modes, revoke any remaining access under **Modes**, then quit with **⌘Q**. If the app reports a restoration problem, follow [the sleep checks above](#why-sudo) first.
 2. Move **a1 Keep Awake.app** to the Trash. The helper is included in the bundle. There is no separate system service to uninstall.
-3. **Optional permanent data removal.** In Finder, use **Go → Go to Folder** to move `~/Library/Application Support/net.andaril.keepawake` to the Trash. This removes the local journal and charts. To erase preferences, run the command below after quitting.
+3. **Optional permanent data removal.** In Finder, use **Go → Go to Folder** to move `~/Library/Application Support/net.andaril.keepawake` to the Trash. This removes the local journal, charts and recovery snapshot. To erase preferences, run the command below after quitting.
 
 ```sh
 defaults delete net.andaril.keepawake

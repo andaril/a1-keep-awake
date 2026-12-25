@@ -30,7 +30,8 @@ enum CupAction: String, CaseIterable {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case status, history, settings, modes, temperature, logging, guide, help, blockers, commands, about
+    case status, history, settings, modes, temperature, logging, recovery, guide, help, blockers, commands,
+        about
     var groupTitle: String? {
         switch self {
         case .settings: return tr("Settings", "Настройки")
@@ -45,6 +46,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .settings: return tr("General", "Общие")
         case .modes: return tr("Modes", "Режимы")
         case .temperature: return tr("Temperature", "Температура")
+        case .recovery: return tr("Recovery", "Восстановление")
         case .logging: return tr("Recording", "Запись данных")
         case .blockers: return tr("Sleep blockers", "Блокировки сна")
         case .commands: return tr("Commands", "Команды")
@@ -63,6 +65,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .help: return "bolt.circle"
         case .modes: return "switch.2"
         case .temperature: return "thermometer.medium"
+        case .recovery: return "arrow.counterclockwise.circle"
         case .logging: return "externaldrive"
         case .blockers: return "moon.zzz"
         case .commands: return "terminal"

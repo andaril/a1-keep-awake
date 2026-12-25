@@ -11,11 +11,12 @@
 
 ## Authorization and sleep restoration
 
-- [sudo and system authorization](../Sources/Core/HelperLaunch.swift#L27-L57). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
-- [Local connection](../Sources/Core/GuardChannel.swift). The app checks that the helper runs as root. The helper checks the app’s process ID and accepts [three commands](../Sources/Core/GuardProtocol.swift) — confirm readiness, disable sleep and restore sleep.
+- [sudo and system authorization](../Sources/Core/HelperLaunch.swift#L27-L59). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
+- [Local connection](../Sources/Core/GuardChannel.swift). The app checks that the helper runs as root. The helper checks the app’s process ID and accepts [three session commands](../Sources/Core/GuardProtocol.swift) — confirm readiness, disable sleep and restore sleep.
+- [Recovery](../Sources/Core/SleepRecovery.swift). A pending marker is saved atomically before a session request and cleared once normal sleep is verified. For manual recovery a separate one-shot helper accepts only `recover`, checks the current state and can only allow sleep. The privileged process never reads the user snapshot.
 - [Copy verification](../Sources/Core/HelperLaunch.swift#L12-L25). Before launch, `/bin/sh` copies the helper into a private, root-owned temporary directory and compares its SHA-256 against the digest embedded in the app. Normal exit removes the copy. This detects replacement of the helper alone. It cannot protect against replacement of the entire app.
 - [Swift helper](../Helper/main.swift). The helper checks that sleep is allowed before running `pmset -a disablesleep 1`. This affects the **whole Mac** on all power sources. The display timeout and power mode remain unchanged.
-- [Restoring sleep](../Sources/Core/Session.swift#L350-L395). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
+- [Restoring sleep](../Sources/Core/Session.swift#L420-L467). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
 
 ## Source guide
 

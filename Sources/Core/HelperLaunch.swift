@@ -24,7 +24,9 @@ enum HelperLaunch {
         "$dir/AwakeHelper" "$3" "$4" "$5"
         """#
 
-    static func process(password: Bool, socketPath: String, policy: AccessPolicy) throws -> Process {
+    static func process(password: Bool, socketPath: String, policy: AccessPolicy, recoveryOnly: Bool) throws
+        -> Process
+    {
         let binary = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/AwakeHelper")
         guard let digest = Self.digest, FileManager.default.isExecutableFile(atPath: binary.path) else {
             throw CocoaError(.fileNoSuchFile)
@@ -32,7 +34,7 @@ enum HelperLaunch {
         let task = Process()
         let arguments = [
             bootstrap, "awake", binary.path, digest, socketPath, String(getpid()),
-            String(policy.rawValue),
+            recoveryOnly ? "--recover" : String(policy.rawValue),
         ]
         if password {
             task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")

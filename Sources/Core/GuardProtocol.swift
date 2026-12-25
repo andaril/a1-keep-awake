@@ -2,6 +2,8 @@ import Foundation
 
 // Ответ совпадает с командой и отправляется только после её выполнения.
 enum GuardCommand: UInt8 {
+    // Доступна только отдельному процессу с одноразовой авторизацией.
+    case recover = 82
     case prepare = 63
     case stop = 48
     case start = 49

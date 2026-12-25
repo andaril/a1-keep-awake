@@ -15,7 +15,10 @@ extension Tests {
         }
         let mock = URL(fileURLWithPath: ".build/mock-helper").absoluteURL
         let digest = SHA256.hash(data: try Data(contentsOf: mock)).map { String(format: "%02x", $0) }.joined()
-        func start(_ mode: AccessPolicy, initial: String = "0", pid: Int32 = getpid(), short: Bool = false)
+        func start(
+            _ mode: AccessPolicy, initial: String = "0", pid: Int32 = getpid(), short: Bool = false,
+            recovering: Bool = false
+        )
             throws -> (GuardChannel, Process)
         {
             try initial.write(to: flag, atomically: true, encoding: .utf8)
@@ -23,7 +26,9 @@ extension Tests {
             let p = Process()
             p.currentDirectoryURL = dir
             p.executableURL = mock
-            p.arguments = [link.path, String(pid), String(short ? 1 : mode.rawValue)]
+            p.arguments = [
+                link.path, String(pid), recovering ? "--recover" : String(short ? 1 : mode.rawValue),
+            ]
             // Проверяем тот же запуск и проверку копии без повышения прав.
             if mode == .atLaunch {
                 p.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -33,6 +38,20 @@ extension Tests {
             }
             try p.run()
             return (link, p)
+        }
+        let recoveryCases: [(String, GuardCommand, Bool, Int32, String)] = [
+            ("1", .recover, true, 0, "0"),
+            ("0", .recover, true, 0, "0"),
+            ("?", .recover, true, 10, "?"),
+            ("0", .start, true, 24, "0"),
+            ("1", .recover, false, 24, "1"),
+        ]
+        for (initial, command, dedicated, code, expected) in recoveryCases {
+            let (link, worker) = try start(.once, initial: initial, recovering: dedicated)
+            link.observe(first: command) { _ in preconditionFailure("Лишний ответ при восстановлении") }
+            wait { !worker.isRunning }
+            precondition(worker.terminationStatus == code && state() == expected)
+            link.close()
         }
         for policy in AccessPolicy.allCases {
             let (link, worker) = try start(policy)

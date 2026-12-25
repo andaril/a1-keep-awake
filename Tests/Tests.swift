@@ -30,6 +30,7 @@ struct Tests {
         testProtection()
         testDisplay()
         testLidMonitor()
+        try testRecoverySnapshot()
         try testSleepRestoration()
     }
 

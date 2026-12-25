@@ -61,7 +61,67 @@ final class Session: ObservableObject {
     private var passwordMode = false
     private var lid = LidMonitor()
 
-    init(journal: Journal = Journal()) { self.journal = journal }
+    @Published private(set) var recovery: SleepRecovery
+    @Published private(set) var recovering = false
+    @Published private(set) var recoveryMessage = ""
+    @Published private(set) var recoveryFallback = false
+    private let recoveryGuard = SleepGuard()
+
+    init(journal: Journal = Journal(), recovery: SleepRecovery = SleepRecovery()) {
+        self.journal = journal
+        self.recovery = recovery
+    }
+
+    var canCheckRecovery: Bool { phase == .idle && !preparingAccess && !recovering }
+
+    func inspectRecovery() {
+        guard canCheckRecovery else { return }
+        let previous = recovery.current
+        recovery.inspect(sleepDisabled())
+        if recovery.current != previous {
+            recoveryMessage = ""
+            recoveryFallback = false
+        }
+        if recovery.current == false {
+            restorationFailed = false
+            recoveryFallback = false
+        }
+    }
+
+    func restoreSleep(password: Bool = false) {
+        guard canCheckRecovery, recovery.canRestore, !password || recoveryFallback else { return }
+        inspectRecovery()
+        guard recovery.canRestore else { return }
+        recoveryMessage = ""
+        recoveryFallback = false
+        recovering = true
+        onModeChange()
+        do {
+            try recoveryGuard.launch(first: .recover, password: password, policy: .once) {
+                [weak self] event in
+                guard let self, case .exited(let code) = event else { return }
+                self.recovering = false
+                self.inspectRecovery()
+                let restored = self.recovery.current == false
+                self.recoveryFallback = !restored && !password && code == 1
+                self.recoveryMessage =
+                    restored
+                    ? tr(
+                        "Verified that the system sleep lock is off.", "Проверено. Системный запрет сна снят."
+                    )
+                    : tr(
+                        "Sleep restoration was not confirmed. Check the current setting.",
+                        "Возврат сна не подтверждён. Проверьте текущее состояние.")
+                if restored { self.message = "" }
+                self.journal.record(self.recoveryMessage, .protection)
+                self.onModeChange()
+            }
+        } catch {
+            recovering = false
+            recoveryMessage = tr("Could not start recovery.", "Не удалось запустить восстановление.")
+            onModeChange()
+        }
+    }
 
     // Вызывается по событиям IOKit и в момент истечения таймера.
     func tick() {
@@ -245,7 +305,7 @@ final class Session: ObservableObject {
 
     // Подготовка доступа не меняет фазу режима крышки и не вызывает pmset.
     func prepareAccess(password: Bool = false) {
-        guard phase == .idle, !preparingAccess, !accessGranted, AccessPolicy.current == .atLaunch else {
+        guard canCheckRecovery, !accessGranted, AccessPolicy.current == .atLaunch else {
             return
         }
         preparingAccess = true
@@ -295,7 +355,9 @@ final class Session: ObservableObject {
     }
 
     func startLid(password: Bool = false) {
-        guard phase == .idle, !preparingAccess else { return }
+        guard canCheckRecovery else { return }
+        recoveryMessage = ""
+        recoveryFallback = false
         retryPreparation = false
         checkAccessExpiry()
         refreshBattery()
@@ -333,6 +395,13 @@ final class Session: ObservableObject {
                 "Сон уже отключён вне \(AppIdentity.name). Настройки не изменены.")
             return
         }
+        recovery.inspect(disabled)
+        guard recovery.begin() else {
+            message = tr(
+                "Cannot save the sleep recovery file. Check Recovery.",
+                "Не удалось сохранить данные для восстановления сна. Откройте раздел «Восстановление».")
+            return
+        }
         captureBaseline()
         passwordMode = password
         do {
@@ -342,6 +411,7 @@ final class Session: ObservableObject {
                 tr("Closed-lid authorization requested.", "Запрошен запуск режима закрытой крышки."))
             onModeChange()
         } catch {
+            recovery.finish(sleepDisabled())
             clearAccess()
             message = tr("Could not start the session helper.", "Не удалось запустить процесс сеанса.")
         }
@@ -360,7 +430,9 @@ final class Session: ObservableObject {
     private func finished(_ code: Int32) {
         if let assertion { ProcessInfo.processInfo.endActivity(assertion) }
         assertion = nil
-        let restored = sleepDisabled() == false
+        let finalState = sleepDisabled()
+        recovery.finish(finalState)
+        let restored = finalState == false
         journal.record("SleepGuard · exit \(code) · restored \(restored)", .diagnostic)
         restorationFailed = !restored
         if !restored {

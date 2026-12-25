@@ -30,7 +30,7 @@ extension AppDelegate {
     func refreshInterface() {
         updateAppIcons()
         if session.fallback || session.restorationFailed {
-            session.page = .status
+            session.page = session.restorationFailed ? .recovery : .status
             if window?.isVisible != true { show() }
         }
     }
@@ -142,7 +142,9 @@ extension AppDelegate {
         case .idle, .running: lidTitle = tr("Run with lid closed", "Работа с закрытой крышкой")
         }
         let lid = add(
-            lidTitle, session.phase == .stopping || session.preparingAccess ? nil : #selector(toggleLid),
+            lidTitle,
+            session.phase == .stopping || session.preparingAccess || session.recovering
+                ? nil : #selector(toggleLid),
             to: menu)
         lid.state = session.phase == .running ? .on : .off
         menu.addItem(.separator())
@@ -161,6 +163,7 @@ extension AppDelegate {
         if !session.displayMessage.isEmpty { show() }
     }
     @objc func toggleLid() {
+        guard !session.recovering else { return }
         if session.phase == .idle {
             session.startLid()
             if session.phase == .idle {
