@@ -24,8 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.background.configure()
         }
         session.visible = false
-        refreshInterface()
-        if !prefs.bool(forKey: "hiddenStart") { show() }
+        if prefs.bool(forKey: "hiddenStart") { updateAppIcons() } else { show() }
 
         background.start()
         if prefs.bool(forKey: "autoDisplay") { session.toggleDisplay() }
@@ -143,11 +142,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func show() {
         let window = prepareWindow()
+        if NSApp.isHidden { NSApp.unhide(nil) }
         if window.isMiniaturized { window.deminiaturize(nil) }
         session.visible = true
         window.makeKeyAndOrderFront(nil)
+        updateAppIcons()
         NSApp.activate(ignoringOtherApps: true)
     }
+    func applicationDidHide(_ notification: Notification) { updateAppIcons() }
+    func applicationDidUnhide(_ notification: Notification) { updateAppIcons() }
+    func windowDidMiniaturize(_ notification: Notification) { updateAppIcons() }
+    func windowDidDeminiaturize(_ notification: Notification) { updateAppIcons() }
+
     func applicationWillTerminate(_ notification: Notification) {
         session.journal.record(tr("Quitting \(AppIdentity.name).", "Выход из \(AppIdentity.name)."), .app)
     }
@@ -165,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         session.visible = false
         sender.orderOut(nil)
+        updateAppIcons()
         return false
     }
     // При выходе через ⌘Q дожидаемся восстановления сна активного сеанса.

@@ -108,7 +108,14 @@ struct SettingsView: View {
         }
         Section(tr("Menu bar and Dock", "Строка меню и Dock")) {
             flag("showMenu", tr("Show cup in menu bar", "Показывать чашку в строке меню"), true)
-            flag("dock", tr("Show in Dock", "Показывать в Dock"), true)
+            flag(
+                "dock", tr("Show in Dock while the window is open", "Показывать в Dock при открытом окне"),
+                true)
+            Text(
+                tr(
+                    "When the window is hidden or minimized, only the menu bar cup is shown.",
+                    "Если окно скрыто или свёрнуто, остаётся только чашка в строке меню.")
+            ).foregroundStyle(.secondary)
             Picker(
                 tr("Left click on cup", "Левый клик по чашке"),
                 selection: Binding(

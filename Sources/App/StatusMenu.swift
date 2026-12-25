@@ -28,9 +28,20 @@ enum CupIcon {
 
 extension AppDelegate {
     func refreshInterface() {
+        updateAppIcons()
+        if session.fallback || session.restorationFailed {
+            session.page = .status
+            if window?.isVisible != true { show() }
+        }
+    }
+
+    // Перекрытие окна другим приложением не должно убирать значок из Dock.
+    // Когда Dock недоступен, оставляем вход через чашку, не меняя настройки.
+    func updateAppIcons() {
         let prefs = UserDefaults.standard
         window?.level = prefs.bool(forKey: "top") ? .floating : .normal
-        let dock = prefs.flag("dock", default: true)
+        let presented = window?.isVisible == true && window?.isMiniaturized == false && !NSApp.isHidden
+        let dock = presented && prefs.flag("dock", default: true)
         let policy: NSApplication.ActivationPolicy = dock ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
         let menu = prefs.flag("showMenu", default: true) || !dock
@@ -63,10 +74,6 @@ extension AppDelegate {
             }
             button.setAccessibilityLabel(AppIdentity.name + " · " + state)
             button.toolTip = state + "\n" + clickHint + tr(" · Right-click for menu", " · Правый клик — меню")
-        }
-        if session.fallback || session.restorationFailed {
-            session.page = .status
-            if window?.isVisible != true { show() }
         }
     }
 
