@@ -15,6 +15,29 @@ A native Swift app for macOS that controls display sleep and MacBook lid sleep i
 
 Each mode has its own timer and battery cutoff. You can run both together. When you reopen the lid, display mode resumes if its timer is still active.
 
+![a1 Keep Awake showing an active display session and the Mac’s power settings](docs/status.png)
+
+*In this example, another session already holds the sleep lock, so closed-lid mode is unavailable.*
+
+<details>
+<summary>Explore settings, authorization and temperature limits</summary>
+
+**General** · Choose what clicking the cup does and when the Dock icon appears.
+
+![General settings](docs/settings.png)
+
+**Modes** · Set independent limits and choose when to authorize closed-lid mode.
+
+![Mode settings and authorization](docs/modes.png)
+
+**Temperature** · Use the macOS thermal state or add experimental sensor limits.
+
+![Thermal protection and sensor settings](docs/temperature.png)
+
+</details>
+
+[Changelog](CHANGELOG.md) · [Privacy and removal](#privacy)
+
 ## Build and run
 
 Install the Xcode Command Line Tools. Quit any running copy before rebuilding. The [build script](build.sh) compiles for arm64, generates the icon and ad hoc signs the local app. No third-party packages are required.
@@ -27,6 +50,12 @@ open "a1 Keep Awake.app"
 ```
 
 If you already have the source, run the last two commands from the project root. On first launch, the app [copies supported settings and history](Sources/Core/AppIdentity.swift) from the older Awake profile and leaves it intact.
+
+### Installing without a Developer ID
+
+Build from source using the steps above. You can move the finished app to Applications after quitting it. The app is signed locally (ad hoc) and has no Apple notarization. This signature does not establish the publisher’s identity.
+
+If you received a ZIP, verify its source before opening it. Extract the app, move it to Applications and open it once. If macOS cannot verify the developer, review [Apple’s instructions](https://support.apple.com/en-us/102445). For a copy you trust, choose **System Settings → Privacy & Security → Open Anyway** and confirm. Do not override malware or damage warnings. Leave Gatekeeper enabled.
 
 ## Quick start
 
@@ -51,9 +80,9 @@ Choose a policy in **Settings → Modes → Closed-lid authorization**.
 
 **Stopping the mode restores normal sleep immediately.** During the selected interval, a privileged helper stays in memory so the app can disable sleep again without another prompt. Expiry leaves a running session alone. **Revoke access** ends both the closed-lid session and the helper. Stop the mode before changing the policy. Only the policy preference survives quitting.
 
-- [sudo and system authorization](Sources/Core/SleepGuard.swift#L50-L90). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
+- [sudo and system authorization](Sources/Core/HelperLaunch.swift#L27-L57). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
 - [Local connection](Sources/Core/GuardChannel.swift). The app checks that the helper runs as root. The helper checks the app’s process ID and accepts [three commands](Sources/Core/GuardProtocol.swift) — confirm readiness, disable sleep and restore sleep.
-- [Copy verification](Sources/Core/SleepGuard.swift#L21-L35). Before launch, `/bin/sh` copies the helper into a private, root-owned temporary directory and compares its SHA-256 against the digest embedded in the app. Normal exit removes the copy. This detects replacement of the helper alone. It cannot protect against replacement of the entire app.
+- [Copy verification](Sources/Core/HelperLaunch.swift#L12-L25). Before launch, `/bin/sh` copies the helper into a private, root-owned temporary directory and compares its SHA-256 against the digest embedded in the app. Normal exit removes the copy. This detects replacement of the helper alone. It cannot protect against replacement of the entire app.
 - [Swift helper](Helper/main.swift). The helper checks that sleep is allowed before running `pmset -a disablesleep 1`. This affects the **whole Mac** on all power sources. The display timeout and power mode remain unchanged.
 - [Restoring sleep](Sources/Core/Session.swift#L350-L395). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
 
@@ -77,26 +106,44 @@ If `SleepDisabled` is 0 or absent, check **Sleep blockers** for other processes.
 - **History.** Filter events, record battery and temperature charts independently and export CSV. The local [SQLite database](Sources/Core/Journal.swift) is stored at `~/Library/Application Support/net.andaril.keepawake/history.sqlite`. Default limits are 7 days and 10 MiB. Turning recording off preserves existing entries.
 - **Diagnostics.** Status compares the original settings with each mode. Power settings explains the values for AC and battery. Sleep blockers lists active restrictions.
 
+<a id="privacy"></a>
+
+## Privacy and removal
+
+The app has no telemetry, analytics SDK or automatic uploads. Events and optional temperature and battery readings stay on this Mac. [CSV export](Sources/Views/JournalView.swift) writes to a location you choose. A folder synced by a cloud service may upload that file. Review exports before sharing them.
+
+### Uninstall
+
+1. Export any history you want to keep. Disable **General → Open at login**. Stop both modes, revoke any remaining access under **Modes**, then quit with **⌘Q**. If the app reports a restoration problem, follow [the sleep checks above](#why-sudo) first.
+2. Move **a1 Keep Awake.app** to the Trash. The helper is included in the bundle. There is no separate system service to uninstall.
+3. **Optional permanent data removal.** In Finder, use **Go → Go to Folder** to move `~/Library/Application Support/net.andaril.keepawake` to the Trash. This removes the local journal and charts. To erase preferences, run the command below after quitting.
+
+```sh
+defaults delete net.andaril.keepawake
+```
+
+If you previously used Awake, the old `local.a1.Awake` profile may still exist. Deleting current preferences resets the migration marker. To prevent a future reimport, remove the old profile too with `defaults delete local.a1.Awake` **only if you no longer need its settings and history**. Remove exported CSV files and any source checkout separately if desired.
+
 ## Performance
 
 Measured on a MacBook Pro with Apple M4 Pro and macOS 27.3. For the lowest startup footprint, enable **General → Start with window hidden**. The app creates the window on first use and reuses it after closing.
 
 | Scenario | Memory | CPU (one core) |
 |---|---:|---:|
-| Hidden launch | 9.47 MiB | 0.031% |
-| Keep display on, window hidden | 9.53 MiB | 0.003% |
-| 17 sensors polled every 5 seconds | 9.88 MiB | 0.063% |
-| Status | 34.06 MiB | 0.252% |
-| Status with live timer | 34.99 MiB | 0.997% |
-| History | 44.86 MiB | 0.011% |
-| Window hidden after 15 cycles | 46.83 MiB | 0.020% |
+| Hidden launch | 14.49 MiB | 0.037% |
+| Keep display on, window hidden | 14.88 MiB | 0.004% |
+| 17 sensors polled every 5 seconds | 15.38 MiB | 0.107% |
+| Status | 37.81 MiB | 0.018% |
+| Status with live timer | 37.95 MiB | 1.020% |
+| History | 55.47 MiB | 0.016% |
+| Window hidden after 15 cycles | 59.14 MiB | 0.016% |
 
 In a separate run, `leaks` found no leaks after 15 close/reopen cycles. This short test cannot rule out leaks during extended use.
 
 <details>
 <summary>Test conditions and reproduction</summary>
 
-The [benchmark](Benchmarks/main.swift) uses an optimized Swift build (`-O`), temporary settings, a separate SQLite database, 120 sample writes and 15 close/reopen cycles. The window renders offscreen with the menu bar icon disabled. The test briefly prevents display sleep.
+The [benchmark](Benchmarks/main.swift) uses an optimized Swift build (`-O`), temporary settings, a separate SQLite database, 120 sample writes and 15 close/reopen cycles. The window renders offscreen with a menu bar fallback while hidden. The test briefly prevents display sleep.
 
 Memory is `ri_phys_footprint` at the end of each interval. CPU is the average percentage of one core over 5–12 seconds. Results vary with hardware and load. The tests excluded closed-lid mode, the privileged helper, other processes, WindowServer and energy usage.
 
@@ -142,7 +189,9 @@ Start with `Sources/App/main.swift`. It starts AppKit and hands control to `AppD
 | [`Sources/Core/Session.swift`](Sources/Core/Session.swift) | Mode coordination, battery, power, and thermal checks |
 | [`Sources/Core/DisplaySession.swift`](Sources/Core/DisplaySession.swift) | Display session deadline and battery threshold |
 | [`Sources/Core/LidMonitor.swift`](Sources/Core/LidMonitor.swift) | Lid sensor and connected display checks |
-| [`Sources/Core/SleepGuard.swift`](Sources/Core/SleepGuard.swift) | Authorization and helper launch |
+| [`Sources/Core/SleepGuard.swift`](Sources/Core/SleepGuard.swift) | Helper lifecycle and command replies |
+| [`Sources/Core/HelperLaunch.swift`](Sources/Core/HelperLaunch.swift) | Helper verification and system authorization |
+| [`Sources/Core/JournalCSV.swift`](Sources/Core/JournalCSV.swift) | CSV field formatting |
 | [`Helper/GuardService.swift`](Helper/GuardService.swift) | PID checks, commands, access lifetime and sleep restoration |
 | [`Sources/Core/Journal.swift`](Sources/Core/Journal.swift) | Event storage and history clearing |
 | [`Sources/Core/HistorySeries.swift`](Sources/Core/HistorySeries.swift) | Statistics and chart points with preserved peaks |
