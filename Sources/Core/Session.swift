@@ -169,7 +169,7 @@ final class Session: ObservableObject {
         } else if displayAssertion == nil {
             displayAssertion = ProcessInfo.processInfo.beginActivity(
                 options: [.idleDisplaySleepDisabled, .userInitiatedAllowingIdleSystemSleep],
-                reason: "Awake — не гасить дисплей")
+                reason: "\(AppIdentity.name) — не гасить дисплей")
         }
     }
 
@@ -206,7 +206,7 @@ final class Session: ObservableObject {
             return
         }
         guard !disabled else {
-            message = "Сон уже отключён вне Awake. Настройки не изменены."
+            message = "Сон уже отключён вне \(AppIdentity.name). Настройки не изменены."
             return
         }
         passwordMode = password
@@ -268,7 +268,8 @@ final class Session: ObservableObject {
             lid = LidMonitor()
             until = minutes == 0 ? nil : Date().addingTimeInterval(Double(minutes * 60))
             let options: ProcessInfo.ActivityOptions = [.userInitiated, .idleSystemSleepDisabled]
-            assertion = ProcessInfo.processInfo.beginActivity(options: options, reason: "Сеанс Awake")
+            assertion = ProcessInfo.processInfo.beginActivity(
+                options: options, reason: "Сеанс \(AppIdentity.name)")
             updateMenu()
         }
         guard phase == .running else { return }

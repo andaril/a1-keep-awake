@@ -16,7 +16,7 @@ extension AppDelegate {
             item?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         let symbol = session.display == nil ? "cup.and.saucer" : "cup.and.saucer.fill"
-        item?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Awake")
+        item?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: AppIdentity.name)
         let hint = session.display == nil ? "Не гасить дисплей" : "Разрешить отключение дисплея"
         item?.button?.toolTip =
             hint + " · Правый клик — меню"
@@ -71,10 +71,10 @@ extension AppDelegate {
         let lid = add(lidTitle, session.phase == .stopping ? nil : #selector(toggleLid), to: menu)
         lid.state = session.phase == .running ? .on : .off
         menu.addItem(.separator())
-        _ = add("Открыть Awake", #selector(show), to: menu)
+        _ = add("Открыть \(AppIdentity.name)", #selector(show), to: menu)
         _ = add("Журнал событий…", #selector(openJournal), to: menu)
         _ = add("Настройки…", #selector(settings), to: menu)
-        _ = add("Выйти из Awake", #selector(quit), to: menu)
+        _ = add("Выйти из \(AppIdentity.name)", #selector(quit), to: menu)
         return menu
     }
 

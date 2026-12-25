@@ -3,11 +3,36 @@ import Foundation
 @main
 struct Tests {
     static func main() throws {
+        testMigration()
         testJournal()
         testProtection()
         testDisplay()
         testLidMonitor()
         try testSleepRestoration()
+    }
+
+    static func testMigration() {
+        let legacy = UUID().uuidString
+        let current = UUID().uuidString
+        let store = UserDefaults(suiteName: current)!
+        defer {
+            store.removePersistentDomain(forName: legacy)
+            store.removePersistentDomain(forName: current)
+        }
+        let history = Data([1, 2, 3])
+        store.setPersistentDomain(
+            ["onlyAC": true, "duration": 30, "awakeHistory": history, "other": true], forName: legacy)
+        store.set(60, forKey: "duration")
+        AppIdentity.migratePreferences(into: store, from: legacy)
+        precondition(store.bool(forKey: "onlyAC"))
+        precondition(store.integer(forKey: "duration") == 60)
+        precondition(store.data(forKey: "awakeHistory") == history)
+        precondition(store.object(forKey: "other") == nil)
+        store.removeObject(forKey: "awakeHistory")
+        AppIdentity.migratePreferences(into: store, from: legacy)
+        precondition(store.data(forKey: "awakeHistory") == nil)
+        precondition(store.persistentDomain(forName: legacy)?["awakeHistory"] as? Data == history)
+        print("Проверен однократный перенос настроек и журнала")
     }
 
     static func testJournal() {

@@ -1,15 +1,17 @@
 #!/bin/zsh
 set -eu
-mkdir -p .build/Awake.iconset Awake.app/Contents/{MacOS,Resources}
+app="$(plutil -extract CFBundleName raw Info.plist).app"
+executable=$(plutil -extract CFBundleExecutable raw Info.plist)
+mkdir -p .build/Awake.iconset "$app/Contents/MacOS" "$app/Contents/Resources"
 
 # Приложение и генератор иконки собираются независимо.
 swiftc -module-cache-path .build/cache -target arm64-apple-macos14.0 \
-    Sources/{App,Core,Views}/*.swift -o .build/Awake
+    Sources/{App,Core,Views}/*.swift -o ".build/$executable"
 swift -module-cache-path .build/cache Tools/Icon.swift
-iconutil -c icns .build/Awake.iconset -o Awake.app/Contents/Resources/Awake.icns
-cp Info.plist Awake.app/Contents/
-mv .build/Awake Awake.app/Contents/MacOS/Awake
+iconutil -c icns .build/Awake.iconset -o "$app/Contents/Resources/Awake.icns"
+cp Info.plist "$app/Contents/"
+mv ".build/$executable" "$app/Contents/MacOS/$executable"
 
 # Подписываем готовый пакет для запуска на этом Mac.
-codesign --force --sign - Awake.app
-codesign --verify --strict Awake.app
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"

@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "protect": true, "duration": 120, "displayMinutes": 0, "displayThreshold": 15,
         ])
         session.minutes = prefs.integer(forKey: "duration")
-        session.journal.record("Awake запущен.")
+        session.journal.record("\(AppIdentity.name) запущен.")
         session.refreshBattery()
         session.checkProtection()
         observeSystemEvents()
@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 398, height: 610),
             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "Awake"
+        window.title = AppIdentity.name
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(
@@ -46,11 +46,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let main = NSMenu()
         let appMenu = NSMenu()
         let edit = NSMenu()
-        main.addItem(withTitle: "Awake", action: nil, keyEquivalent: "").submenu = appMenu
+        main.addItem(withTitle: AppIdentity.name, action: nil, keyEquivalent: "").submenu = appMenu
         appMenu.addItem(
-            withTitle: "Скрыть Awake", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+            withTitle: "Скрыть \(AppIdentity.name)", action: #selector(NSApplication.hide(_:)),
+            keyEquivalent: "h")
         appMenu.addItem(
-            withTitle: "Завершить Awake", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            withTitle: "Завершить \(AppIdentity.name)", action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q")
         edit.title = "Окно"
         main.addItem(withTitle: "Окно", action: nil, keyEquivalent: "").submenu = edit
         edit.addItem(withTitle: "Свернуть", action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")
@@ -100,7 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
-    func applicationWillTerminate(_ notification: Notification) { session.journal.record("Выход из Awake.") }
+    func applicationWillTerminate(_ notification: Notification) {
+        session.journal.record("Выход из \(AppIdentity.name).")
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         show()
