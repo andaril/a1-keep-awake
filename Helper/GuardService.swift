@@ -43,7 +43,9 @@ struct GuardService {
 
     private func serve(_ fd: Int32, ttl: Int) -> Int32 {
         var owned = false
-        let deadline = ttl > 0 ? Date().addingTimeInterval(Double(ttl)) : nil
+        // Перевод системных часов назад не должен продлевать выданный доступ.
+        let clock = ContinuousClock()
+        let deadline = ttl > 0 ? clock.now.advanced(by: .seconds(ttl)) : nil
         func restore() -> Bool {
             guard owned else { return true }
             for attempt in 0..<3 {
@@ -63,9 +65,12 @@ struct GuardService {
             var item = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             var timeout: Int32 = -1
             if !owned, let deadline {
-                let ms = ceil(deadline.timeIntervalSinceNow * 1000)
-                guard ms > 0 else { break }
-                timeout = Int32(min(ms, Double(Int32.max)))
+                let remaining = clock.now.duration(to: deadline)
+                guard remaining > .zero else { break }
+                let parts = remaining.components
+                // Округление вверх до миллисекунд для poll.
+                timeout = Int32(
+                    clamping: parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000 + 1)
             }
             let ready = poll(&item, 1, timeout)
             if ready < 0 && errno == EINTR { continue }
@@ -74,7 +79,7 @@ struct GuardService {
             switch GuardCommand(rawValue: byte) {
             case .prepare where !owned && ttl == -2: break
             case .start where !owned:
-                if let deadline, deadline <= Date() { break loop }
+                if let deadline, deadline <= clock.now { break loop }
                 guard state() == false else { return 10 }
                 // Даже если проверка после записи не удалась, попробуем вернуть сон.
                 owned = true
@@ -84,7 +89,7 @@ struct GuardService {
                 }
             case .stop where owned:
                 guard restore() else { return 12 }
-                if ttl == 0 || (deadline.map { $0 <= Date() } ?? false) { break loop }
+                if ttl == 0 || (deadline.map { $0 <= clock.now } ?? false) { break loop }
             default:
                 status = 24
                 break loop

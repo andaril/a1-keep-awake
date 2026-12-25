@@ -28,7 +28,8 @@ extension Tests {
             if mode == .atLaunch {
                 p.executableURL = URL(fileURLWithPath: "/bin/sh")
                 let expected = initial == "0" ? digest : String(repeating: "0", count: 64)
-                p.arguments = ["-c", guardBootstrap, "awake", mock.path, expected] + (p.arguments ?? [])
+                p.arguments =
+                    ["-c", HelperLaunch.bootstrap, "awake", mock.path, expected] + (p.arguments ?? [])
             }
             try p.run()
             return (link, p)
@@ -80,6 +81,17 @@ extension Tests {
             precondition(worker.terminationStatus == 23 && state() == "1")
             link.close()
         }
+        // Даже при правильном хеше не принимаем ссылку вместо файла помощника.
+        do {
+            let alias = dir.appending(path: "helper-link")
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: mock)
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/bin/sh")
+            task.arguments = ["-c", HelperLaunch.bootstrap, "awake", alias.path, digest, "invalid", "0", "0"]
+            try task.run()
+            task.waitUntilExit()
+            precondition(task.terminationStatus == 23)
+        }
         for foreign in [true, false] {
             let (link, worker) = try start(
                 .hour, initial: foreign ? "1" : "0", pid: foreign ? getpid() : getpid() + 1)
@@ -88,6 +100,17 @@ extension Tests {
             precondition(worker.terminationStatus == (foreign ? 10 : 22))
             precondition(state() == (foreign ? "1" : "0"))
             link.close()
+        }
+        // Подготовка без запуска не должна менять чужой запрет при отключении.
+        do {
+            let (link, worker) = try start(.atLaunch)
+            var reply: UInt8 = 0
+            link.observe(first: .prepare) { reply = $0 }
+            wait { reply == GuardCommand.prepare.rawValue }
+            try "1".write(to: flag, atomically: true, encoding: .utf8)
+            link.close()
+            wait { !worker.isRunning }
+            precondition(state() == "1" && worker.terminationStatus == 0)
         }
         for terminate in [false, true] {
             let (link, worker) = try start(.untilQuit)

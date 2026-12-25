@@ -20,31 +20,12 @@ enum AccessPolicy: Int, CaseIterable {
     }
 }
 
-// Проверяем именно ту копию, которую будем запускать. После копирования
-// пользователь не может заменить файл между проверкой и запуском.
-let guardBootstrap = #"""
-    set -eu
-    umask 077
-    dir=$(/usr/bin/mktemp -d /private/tmp/a1-helper.XXXXXXXX) || exit 23
-    trap '/bin/rm -f "$dir/AwakeHelper"; /bin/rmdir "$dir"' EXIT
-    /bin/dd if="$1" of="$dir/AwakeHelper" bs=1048576 count=8 2>/dev/null || exit 23
-    result=$(/usr/bin/openssl dgst -sha256 -r "$dir/AwakeHelper") || exit 23
-    [ "${result%% *}" = "$2" ] || exit 23
-    /bin/chmod 700 "$dir/AwakeHelper"
-    "$dir/AwakeHelper" "$3" "$4" "$5"
-    """#
-
 /// Один процесс на срок авторизации. Закрытие соединения снимает запрет и завершает процесс.
 final class SleepGuard {
     enum Event {
         case prepared, started, stopped
         case exited(Int32)
     }
-    #if HAS_HELPER
-        private static let digest: String? = HelperIdentity.sha256
-    #else
-        private static let digest: String? = nil
-    #endif
     private var worker: Process?
     private var channel: GuardChannel?
     private(set) var policy = AccessPolicy.once
@@ -56,35 +37,8 @@ final class SleepGuard {
             channel.send(first)
             return
         }
-        let binary = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/AwakeHelper")
-        guard let digest = Self.digest, FileManager.default.isExecutableFile(atPath: binary.path) else {
-            throw CocoaError(.fileNoSuchFile)
-        }
         let link = try GuardChannel()
-        let task = Process()
-        let arguments = [
-            guardBootstrap, "awake", binary.path, digest, link.path, String(getpid()),
-            String(policy.rawValue),
-        ]
-        if password {
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            task.arguments =
-                [
-                    "-e",
-                    """
-                    on run argv
-                        set cmd to "/bin/sh -c"
-                        repeat with arg in argv
-                            set cmd to cmd & " " & quoted form of (contents of arg)
-                        end repeat
-                        do shell script cmd with administrator privileges
-                    end run
-                    """,
-                ] + arguments
-        } else {
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-            task.arguments = ["-k", "-S", "/bin/sh", "-c"] + arguments
-        }
+        let task = try HelperLaunch.process(password: password, socketPath: link.path, policy: policy)
         try run(task, first: first, link: link, policy: policy, receive: receive)
     }
 

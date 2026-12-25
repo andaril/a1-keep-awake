@@ -154,7 +154,9 @@ final class Journal: ObservableObject {
         if event.readings != nil { sampleRevision += 1 }
         revision += 1
     }
-    var limit: Int { max(1, store?.object(forKey: "logMB") as? Int ?? 10) * 1024 * 1024 }
+    var limit: Int {
+        min(Int.max / 1_048_576, max(1, store?.object(forKey: "logMB") as? Int ?? 10)) * 1_048_576
+    }
     // URL кэширует resourceValues. Для лимита нужен размер после последней записи.
     var size: Int {
         guard let url else { return 0 }

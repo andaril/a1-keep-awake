@@ -51,6 +51,6 @@ struct PowerSnapshot: Sendable {
             fields[String(parts[0])] = value
         }
         displayMinutes = fields["displaysleep"]
-        sleepDisabled = fields["SleepDisabled"] ?? (report.contains("System-wide power settings:") ? 0 : nil)
+        sleepDisabled = parseSleepDisabled(report).map { $0 ? 1 : 0 }
     }
 }

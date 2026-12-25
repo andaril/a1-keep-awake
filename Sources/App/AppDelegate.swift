@@ -13,7 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         prefs.register(defaults: [
             "protect": true, "duration": 120, "displayMinutes": 0, "displayThreshold": 15,
         ])
-        session.minutes = prefs.integer(forKey: "duration")
+        let duration = prefs.integer(forKey: "duration")
+        session.minutes = (0...480).contains(duration) ? duration : 120
         session.journal.record(tr("\(AppIdentity.name) started.", "\(AppIdentity.name) запущен."), .app)
         session.refreshBattery()
         session.checkProtection()

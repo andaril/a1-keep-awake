@@ -9,9 +9,20 @@ struct Tests {
                 "System-wide power settings:\n SleepDisabled 0\n displaysleep 2 (display sleep prevented by app)"
         )
         precondition(before.displayMinutes == 2 && before.sleepDisabled == 0)
-        let active = PowerSnapshot(plugged: true, report: " SleepDisabled 1\n displaysleep 0")
+        let active = PowerSnapshot(
+            plugged: true, report: "System-wide power settings:\n SleepDisabled 1\n displaysleep 0")
         precondition(active.displayMinutes == 0 && active.sleepDisabled == 1)
         precondition(PowerSnapshot(plugged: false, report: "—").sleepDisabled == nil)
+        let header = "System-wide power settings:\n"
+        precondition(parseSleepDisabled(header + " displaysleep 2") == false)
+        for malformed in [
+            "SleepDisabled", "SleepDisabled 2", "SleepDisabled 1 0", "SleepDisabled 0\nSleepDisabled 1",
+        ] {
+            precondition(parseSleepDisabled(header + malformed) == nil)
+        }
+        let csv = JournalCSV.row(date: "today", category: "sample", detail: " =1", value: -2)
+        precondition(csv == "\"today\",\"sample\",\"' =1\",\"-2.0\"\n")
+        precondition(JournalCSV.row(date: "", category: "", detail: "a,\"b\"").contains("\"a,\"\"b\"\"\""))
         try testHistorySeries()
         try testBackground()
         testMigration()
@@ -49,6 +60,8 @@ struct Tests {
         precondition(WorkPlan(prefs, active: false).historySeconds == nil)
         let active = WorkPlan(prefs, active: true)
         precondition(active.sensorSeconds == 30 && active.historySeconds == 300 && active.saveTemperature)
+        prefs.set(0, forKey: "historySeconds")
+        precondition(WorkPlan(prefs, active: true).historySeconds == 60)
         prefs.set(false, forKey: "logEnabled")
         let sensorsOnly = WorkPlan(prefs, active: true)
         precondition(sensorsOnly.sensorSeconds == 30 && sensorsOnly.historySeconds == nil)

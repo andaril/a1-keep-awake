@@ -18,10 +18,20 @@ func sleepDisabled() -> Bool? {
     guard (try? p.run()) != nil else { return nil }
     let report = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     p.waitUntilExit()
-    guard p.terminationStatus == 0, report.contains("System-wide power settings:") else { return nil }
+    guard p.terminationStatus == 0 else { return nil }
+    return parseSleepDisabled(report)
+}
+
+/// Отсутствие флага допустимо. Незнакомое или повторное значение не даёт
+/// права менять системную настройку или подтверждать возврат сна.
+func parseSleepDisabled(_ report: String) -> Bool? {
+    guard report.contains("System-wide power settings:") else { return nil }
+    var value: Bool?
     for line in report.split(separator: "\n") {
         let fields = line.split(whereSeparator: { $0.isWhitespace })
-        if fields.first == "SleepDisabled" { return fields.last == "1" }
+        guard fields.first == "SleepDisabled" else { continue }
+        guard value == nil, fields.count == 2, fields[1] == "0" || fields[1] == "1" else { return nil }
+        value = fields[1] == "1"
     }
-    return false
+    return value ?? false
 }

@@ -69,9 +69,6 @@ private final class HistoryPage: ObservableObject {
         picker.nameFieldStringValue = "a1-keep-awake.csv"
         guard picker.runModal() == .OK, let url = picker.url else { return }
         let format = ISO8601DateFormatter()
-        func escape(_ value: String) -> String {
-            "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-        }
         var result = "time,category,detail,value\n"
         let sample = tr("Sample", "Измерение")
         if tab == 0 {
@@ -79,13 +76,14 @@ private final class HistoryPage: ObservableObject {
                 let category =
                     EventKind(rawValue: row.kind ?? "")?.title
                     ?? (row.readings == nil ? tr("Event", "Событие") : sample)
-                let fields = [format.string(from: row.date), category, row.text, ""]
-                result += fields.map(escape).joined(separator: ",") + "\n"
+                result += JournalCSV.row(
+                    date: format.string(from: row.date), category: category, detail: row.text)
             }
         } else {
             for point in series.points {
-                let fields = [format.string(from: point.date), sample, selected, String(point.value)]
-                result += fields.map(escape).joined(separator: ",") + "\n"
+                result += JournalCSV.row(
+                    date: format.string(from: point.date), category: sample, detail: selected,
+                    value: point.value)
             }
         }
         do { try result.write(to: url, atomically: true, encoding: .utf8) } catch {

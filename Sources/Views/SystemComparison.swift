@@ -50,8 +50,12 @@ struct SystemComparison: View {
                     Text(tr("Sleep lock", "Запрет сна"))
                     Text(before?.sleepDisabled.map { $0 == 1 ? tr("On", "Вкл.") : tr("Off", "Выкл.") } ?? "—")
                     Text(tr("Unchanged", "Без изменений"))
-                    Text(before?.sleepDisabled == 1 ? tr("Unavailable", "Недоступно") : tr("On", "Вкл."))
-                        .fontWeight(lidOn ? .semibold : .regular)
+                    Text(
+                        before?.sleepDisabled.map {
+                            $0 == 1 ? tr("Unavailable", "Недоступно") : tr("On", "Вкл.")
+                        } ?? "—"
+                    )
+                    .fontWeight(lidOn ? .semibold : .regular)
                 }
                 GridRow {
                     Text(tr("Lid closes", "При закрытии"))

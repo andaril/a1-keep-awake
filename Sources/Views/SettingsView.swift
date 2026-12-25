@@ -327,7 +327,6 @@ struct SettingsView: View {
     }
     @ViewBuilder var logging: some View {
         let on = prefs.flag("logEnabled", default: true)
-        let interval = prefs.number("historySeconds", 300)
         Section(tr("Event log", "Журнал событий")) {
             JournalPrivacyNote()
             flag("logEnabled", tr("Event log and history", "Журнал и история"), true)
@@ -357,7 +356,7 @@ struct SettingsView: View {
             flag("activeHistory", tr("Record only during sessions", "Запись только во время сеансов"), true)
                 .disabled(!on)
             let plan = WorkPlan(prefs, active: true)
-            let writes = plan.historySeconds == nil ? 0 : 3600 / interval
+            let writes = plan.historySeconds.map { 3600 / $0 } ?? 0
             note(
                 tr(
                     "Up to \(writes) sample rows per active hour. Both graphs share a single write. Turning both off removes the recording timer. Charts render only when opened.",
