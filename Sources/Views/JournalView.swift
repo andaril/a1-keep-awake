@@ -1,6 +1,18 @@
 import Charts
 import SwiftUI
 
+struct JournalPrivacyNote: View {
+    var body: some View {
+        Label(
+            tr(
+                "The log stays on this Mac. The app never sends your logs or collects telemetry.",
+                "Журнал хранится на этом Mac. Приложение никуда не отправляет записи и не собирает телеметрию."
+            ), systemImage: "lock.shield"
+        ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private final class HistoryPage: ObservableObject {
     @Published var range = 24
     @Published var tab = 0
@@ -137,6 +149,7 @@ struct JournalView: View {
             if !model.error.isEmpty || !journal.failure.isEmpty {
                 Text(model.error + journal.failure).foregroundStyle(.red)
             }
+            JournalPrivacyNote()
             HStack {
                 Text(ByteCountFormatter.string(fromByteCount: Int64(journal.size), countStyle: .file))
                 Spacer()

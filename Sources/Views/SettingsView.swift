@@ -260,14 +260,16 @@ struct SettingsView: View {
                 ), systemImage: "exclamationmark.triangle.fill"
             )
             .foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
-            let seconds = prefs.number("sensorSeconds", 30)
-            note(
-                tr(
-                    "Turning this off removes \(3600/seconds) scheduled scans per hour and suspends sensor limits.",
-                    "Отключение убирает \(3600/seconds) плановых опросов в час и приостанавливает контроль порогов датчиков."
-                ))
             if prefs.bool(forKey: "sensors") {
-                choice("sensorSeconds", tr("Poll every", "Интервал опроса"), [5, 15, 30, 60, 120, 300], 30) {
+                let seconds = max(5, prefs.number("sensorSeconds", 30))
+                note(
+                    tr(
+                        "The app checks temperatures every \(seconds) seconds. Turn this off to reduce background work. The app will stop checking your temperature limits.",
+                        "Приложение проверяет температуру каждые \(seconds) с. Если выключить датчики, фоновая нагрузка снизится, но приложение перестанет следить за заданными пределами температуры."
+                    ))
+                choice(
+                    "sensorSeconds", tr("Check every", "Как часто проверять"), [5, 15, 30, 60, 120, 300], 30
+                ) {
                     "\($0) " + tr("s", "с")
                 }
                 choice("delay", tr("Sustained for", "Длительность превышения"), [0, 15, 30, 60, 120], 15) {
@@ -275,8 +277,8 @@ struct SettingsView: View {
                 }
                 note(
                     tr(
-                        "A limit is checked at each scan. Missing readings reset the delay.",
-                        "Порог проверяется при очередном опросе. Пропуск показания сбрасывает отсчёт."))
+                        "If a sensor misses a reading, the countdown starts over.",
+                        "Если датчик не передаст температуру, отсчёт начнётся заново."))
                 choice("sensorAction", tr("When a limit is reached", "При достижении порога"), [0, 1, 2], 0) {
                     [
                         tr("Stop both", "Завершить оба режима"),
@@ -288,6 +290,12 @@ struct SettingsView: View {
                     (NSApp.delegate as? AppDelegate)?.background.readSensors()
                 }
                 if !session.sensorWarning.isEmpty { note(session.sensorWarning) }
+            } else {
+                note(
+                    tr(
+                        "The app isn’t reading temperatures or checking your limits. System protection works separately.",
+                        "Приложение не измеряет температуру и не проверяет заданные пределы. Системная защита работает отдельно."
+                    ))
             }
         }
         if prefs.bool(forKey: "sensors") {
@@ -320,12 +328,13 @@ struct SettingsView: View {
     @ViewBuilder var logging: some View {
         let on = prefs.flag("logEnabled", default: true)
         let interval = prefs.number("historySeconds", 300)
-        Section(tr("Optional background work", "Дополнительная фоновая работа")) {
+        Section(tr("Event log", "Журнал событий")) {
+            JournalPrivacyNote()
             flag("logEnabled", tr("Event log and history", "Журнал и история"), true)
             note(
                 tr(
-                    "Off means zero new history writes. Existing records stay on disk. Live protection works independently.",
-                    "В выключенном состоянии — 0 новых записей. Старая история остаётся на диске. Защита работает независимо."
+                    "If you turn off logging, the app keeps existing entries and stops adding new ones. Protection stays active.",
+                    "Если выключить журнал, новые записи не появятся. Старые записи сохранятся. Настройки защиты не изменятся."
                 ))
             flag(
                 "temperatureGraph",
