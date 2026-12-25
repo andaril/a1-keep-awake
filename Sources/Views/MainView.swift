@@ -47,10 +47,7 @@ struct MainView: View {
                     Image(systemName: session.plugged ? "bolt.fill" : "battery.50percent")
                     Text(session.percent.map { "\($0)%" } ?? "—")
                     Spacer()
-                    Text(
-                        "v"
-                            + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-                                as? String ?? ""))
+                    Text(AppIdentity.version)
                 }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
             }.padding(.horizontal, 14).padding(.top, 40).padding(.bottom, 18).frame(width: 214)
                 .background(.ultraThinMaterial)

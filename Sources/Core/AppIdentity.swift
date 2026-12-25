@@ -3,6 +3,14 @@ import Foundation
 enum AppIdentity {
     static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "a1 Keep Awake"
 
+    // В окне и на странице «О программе» используем одну версию.
+    static var version: String {
+        guard let number = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+            let value = Int(number), value > 0
+        else { return "—" }
+        return "v\(value)"
+    }
+
     // До создания Session и Journal переносим только собственные настройки старой сборки.
     // Метка не позволяет повторно импортировать уже очищенный журнал.
     static func migratePreferences(

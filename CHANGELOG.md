@@ -15,6 +15,8 @@
 
 ### Changed
 
+- The sidebar and About now show the same whole-number version, which increases with every successful app build.
+
 - Renamed Awake to **a1 Keep Awake**. The first launch copies supported settings and history from the old profile.
 - The Dock icon follows window visibility. When the window is hidden, the menu bar cup remains available.
 - You can turn off recording and sensor checks independently.
@@ -39,6 +41,8 @@
 - Можно выбрать, когда подтверждать работу с закрытой крышкой, и в любой момент отозвать доступ. При потере связи с приложением помощник пытается восстановить сон.
 
 ### Изменено
+
+- В боковой панели и разделе «О программе» отображается единый целый номер версии. Он увеличивается при каждой успешной сборке приложения.
 
 - Awake переименовано в **a1 Keep Awake**. При первом запуске приложение копирует поддерживаемые настройки и историю из старого профиля.
 - Значок Dock следует за видимостью окна. При скрытом окне чашка остаётся в строке меню.

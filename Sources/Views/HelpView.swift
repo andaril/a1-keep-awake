@@ -176,8 +176,7 @@ struct HelpView: View {
                     }
                     LabeledContent(
                         tr("Version", "Версия"),
-                        value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-                            as? String ?? "—")
+                        value: AppIdentity.version)
                     Text(ProcessInfo.processInfo.operatingSystemVersionString)
                     Text("Apple silicon · arm64")
                     if let url = Bundle.main.url(forResource: "LICENSE", withExtension: nil),
