@@ -11,7 +11,7 @@ A native Swift app for macOS that controls display sleep and MacBook lid sleep i
 | Mode | What happens | Administrator access |
 |---|---|---|
 | **Keep display on** | Prevents idle display sleep. Closing the lid pauses this mode while its timer keeps counting down. | No |
-| **Run with lid closed** | Keeps the Mac awake with the lid shut. By default, the app requests display sleep if only the built-in screen is connected. | [Required for the session](#why-sudo) |
+| **Run with lid closed** | Keeps the Mac awake with the lid shut. By default, the app requests display sleep if only the built-in screen is connected. | [Required](#why-sudo) |
 
 Each mode has its own timer and battery cutoff. You can run both together. When you reopen the lid, display mode resumes if its timer is still active.
 
@@ -32,19 +32,30 @@ If you already have the source, run the last two commands from the project root.
 
 1. Open **Status**, choose a duration and switch on a mode. For closed-lid mode, authorize the request and **wait for “Ready to close the lid”** before closing it. Keep the running MacBook on a ventilated surface and out of closed bags.
 2. **Left-click the cup** to toggle display mode. Under **Settings → General → Left click on cup**, you can assign closed-lid mode or the main window instead. Right-click, Control-click or Option-click opens the menu. A filled cup means display mode is enabled. A crescent means closed-lid mode is active. Both symbols can appear together.
-3. By default, **⌘W** hides the window and leaves sessions running. **Stop all** ends both sessions. **⌘Q** ends them and quits.
+3. By default, **⌘W** hides the window and leaves sessions running. Hiding or minimizing the window removes the app icon from the Dock. Right-click the menu bar cup and choose **Open a1 Keep Awake** to return. The cup stays available while the window is hidden, even if you normally hide it. **Stop all** ends both sessions. **⌘Q** ends them and quits.
 
 <a id="why-sudo"></a>
 
 ## Why does the app ask for `sudo`?
 
-**Only closed-lid mode needs administrator privileges.** That includes a request at launch if you enable that option. Display mode uses a [temporary macOS activity](Sources/Core/Session.swift#L207-L221). Reading power settings, monitoring sensors and viewing history do not require `sudo`.
+**Only closed-lid mode needs administrator privileges.** That includes a request at launch if you enable that option. Display mode uses a [temporary macOS activity](Sources/Core/Session.swift#L216-L232). Reading power settings, monitoring sensors and viewing history do not require `sudo`.
 
-The privileged code is in **[Sources/Core/SleepGuard.swift](Sources/Core/SleepGuard.swift)**. You can inspect each step before authorizing it.
+Choose a policy in **Settings → Modes → Closed-lid authorization**.
 
-- [Authorization and the exact sudo call](Sources/Core/SleepGuard.swift#L73-L90) — the app launches a fixed script using `/usr/bin/sudo` and `/bin/zsh -f`. Touch ID depends on the Mac’s `sudo` configuration. If needed, **Authorize with macOS…** runs the same script through the system authorization dialog. The app does not collect or store your password.
-- [System change and restoration](Sources/Core/SleepGuard.swift#L5-L35) — the script checks that sleep is allowed, then runs `pmset -a disablesleep 1` for all power sources. This affects the **whole Mac**. If sleep is already disabled, the app refuses to take over. The display timeout and power mode remain unchanged.
-- [End of session](Sources/Core/SleepGuard.swift#L101-L109) — the app closes a pipe watched by a helper. The helper also detects an unexpected app exit. It runs `pmset -a disablesleep 0` and verifies the result, with up to three attempts. [Session.swift](Sources/Core/Session.swift#L299-L331) checks again when the helper exits.
+| Policy | When approval is needed again |
+|---|---|
+| Every time (default) | Each time you start closed-lid mode |
+| 15 minutes or 1 hour | The first start after expiry. Repeated starts do not extend the deadline |
+| Until quit | After you quit the app or revoke access |
+| At launch until quit | Once when the app launches. Approval alone leaves sleep unchanged. Automatic closed-lid mode is a separate setting |
+
+**Stopping the mode restores normal sleep immediately.** During the selected interval, a privileged helper stays in memory so the app can disable sleep again without another prompt. Expiry leaves a running session alone. **Revoke access** ends both the closed-lid session and the helper. Stop the mode before changing the policy. Only the policy preference survives quitting.
+
+- [sudo and system authorization](Sources/Core/SleepGuard.swift#L50-L90). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
+- [Local connection](Sources/Core/GuardChannel.swift). The app checks that the helper runs as root. The helper checks the app’s process ID and accepts [three commands](Sources/Core/GuardProtocol.swift) — confirm readiness, disable sleep and restore sleep.
+- [Copy verification](Sources/Core/SleepGuard.swift#L21-L35). Before launch, `/bin/sh` copies the helper into a private, root-owned temporary directory and compares its SHA-256 against the digest embedded in the app. Normal exit removes the copy. This detects replacement of the helper alone. It cannot protect against replacement of the entire app.
+- [Swift helper](Helper/main.swift). The helper checks that sleep is allowed before running `pmset -a disablesleep 1`. This affects the **whole Mac** on all power sources. The display timeout and power mode remain unchanged.
+- [Restoring sleep](Sources/Core/Session.swift#L350-L395). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
 
 Avoid changing `disablesleep` in another utility during a session. Power loss or forcibly terminating the helper can interrupt recovery.
 
@@ -68,32 +79,33 @@ If `SleepDisabled` is 0 or absent, check **Sleep blockers** for other processes.
 
 ## Performance
 
-**9.52 MiB at hidden launch** on a MacBook Pro with Apple M4 Pro and macOS 27.3. Creating the window on first use reduced startup memory by about 73%. The app reuses the window once opened. Closing it does not bring memory back to 9.52 MiB.
+Measured on a MacBook Pro with Apple M4 Pro and macOS 27.3. For the lowest startup footprint, enable **General → Start with window hidden**. The app creates the window on first use and reuses it after closing.
 
-| Scenario | Memory before optimization | After | CPU after |
-|---|---:|---:|---:|
-| Hidden launch | 35.27 MiB | 9.52 MiB | 0.025% |
-| Display mode, window hidden | 35.56 MiB | 9.63 MiB | 0.002% |
-| 17 sensors every 5 seconds | 40.41 MiB | 10.03 MiB | 0.040% |
-| Status | 37.78 MiB | 35.24 MiB | 0.011% |
-| Status with live timer | 37.83 MiB | 35.69 MiB | 0.966% |
-| History | 44.36 MiB | 45.16 MiB | 0.018% |
-| Window closed after 15 cycles | 47.06 MiB | 48.02 MiB | 0.036% |
+| Scenario | Memory | CPU (one core) |
+|---|---:|---:|
+| Hidden launch | 9.47 MiB | 0.031% |
+| Keep display on, window hidden | 9.53 MiB | 0.003% |
+| 17 sensors polled every 5 seconds | 9.88 MiB | 0.063% |
+| Status | 34.06 MiB | 0.252% |
+| Status with live timer | 34.99 MiB | 0.997% |
+| History | 44.86 MiB | 0.011% |
+| Window hidden after 15 cycles | 46.83 MiB | 0.020% |
 
-Enable **General → Start with window hidden** if you normally use the menu bar. Hiding the window stops the onscreen one-second countdown. With both modes and measurements off, the app listens for system events without periodic polling.
+In a separate run, `leaks` found no leaks after 15 close/reopen cycles. This short test cannot rule out leaks during extended use.
 
 <details>
 <summary>Test conditions and reproduction</summary>
 
-The [benchmark](Benchmarks/main.swift) used optimized Swift builds (`-O`) with the same scenarios before and after the changes. It used temporary settings, a separate SQLite database, 120 sample writes and 15 close/reopen cycles. The window rendered offscreen with the menu bar icon disabled. The test briefly prevents display sleep.
+The [benchmark](Benchmarks/main.swift) uses an optimized Swift build (`-O`), temporary settings, a separate SQLite database, 120 sample writes and 15 close/reopen cycles. The window renders offscreen with the menu bar icon disabled. The test briefly prevents display sleep.
 
-Memory is `ri_phys_footprint` at the end of each interval. CPU is the average percentage of one core over 5–12 seconds. Results vary with hardware and load. The tests excluded closed-lid mode, child processes, WindowServer and energy usage.
+Memory is `ri_phys_footprint` at the end of each interval. CPU is the average percentage of one core over 5–12 seconds. Results vary with hardware and load. The tests excluded closed-lid mode, the privileged helper, other processes, WindowServer and energy usage.
 
-The first command runs the scenarios. The second reads counters from a running instance for about 30 seconds.
+The first command runs the scenarios. The second reads counters from a running instance for about 30 seconds. The third checks the test process for leaks.
 
 ```sh
 zsh benchmark.sh
 zsh benchmark.sh "$(pgrep -x A1KeepAwake)"
+leaks --noContent --atExit -- .build/ResourceCheck
 ```
 
 </details>
@@ -107,7 +119,7 @@ The tests briefly prevent idle display sleep. The closed-lid test writes to a te
 
 ```sh
 zsh test.sh
-swift format lint --strict --recursive Sources Tests Tools Benchmarks
+swift format lint --strict --recursive Sources Tests Helper Tools Benchmarks
 ```
 
 <details>
@@ -130,7 +142,8 @@ Start with `Sources/App/main.swift`. It starts AppKit and hands control to `AppD
 | [`Sources/Core/Session.swift`](Sources/Core/Session.swift) | Mode coordination, battery, power, and thermal checks |
 | [`Sources/Core/DisplaySession.swift`](Sources/Core/DisplaySession.swift) | Display session deadline and battery threshold |
 | [`Sources/Core/LidMonitor.swift`](Sources/Core/LidMonitor.swift) | Lid sensor and connected display checks |
-| [`Sources/Core/SleepGuard.swift`](Sources/Core/SleepGuard.swift) | Authorization, child processes, and restoration of the system sleep setting |
+| [`Sources/Core/SleepGuard.swift`](Sources/Core/SleepGuard.swift) | Authorization and helper launch |
+| [`Helper/GuardService.swift`](Helper/GuardService.swift) | PID checks, commands, access lifetime and sleep restoration |
 | [`Sources/Core/Journal.swift`](Sources/Core/Journal.swift) | Event storage and history clearing |
 | [`Sources/Core/HistorySeries.swift`](Sources/Core/HistorySeries.swift) | Statistics and chart points with preserved peaks |
 | [`Benchmarks/main.swift`](Benchmarks/main.swift) | Isolated resource checks and process counters |
@@ -140,7 +153,7 @@ Start with `Sources/App/main.swift`. It starts AppKit and hands control to `AppD
 ### Execution paths
 
 1. **Display.** The display switch or a cup click assigned to display mode calls `toggleDisplay()`. The `syncDisplay()` method manages the temporary display sleep restriction. Closing the lid releases it while the timer keeps running.
-2. **Lid.** The `startLid()` method checks the safeguards and launches `SleepGuard`. The session moves from `waiting` to `running` when macOS confirms that sleep is disabled. The `stopLid()` method closes the pipe and moves the session to `stopping`. After the script exits, `finished()` checks that sleep is allowed again and returns the session to `idle`.
+2. **Lid.** The `startLid()` method checks the safeguards and launches `SleepGuard`. The session moves from `waiting` to `running` when macOS confirms that sleep is disabled. `stopLid()` requests restoration. Once the helper confirms or exits, `finished()` checks sleep and returns the session to `idle`.
 
 On system events, deadlines and fallback checks, `tick()` checks the safeguards, updates display mode, then handles the lid. This order lets the app release the display restriction before it calls `displaysleepnow`.
 
