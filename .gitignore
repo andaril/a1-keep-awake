@@ -1,0 +1,4 @@
+.build/
+.cache/
+Awake.app/
+.DS_Store

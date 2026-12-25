@@ -1,0 +1,137 @@
+import Foundation
+
+@main
+struct Tests {
+    static func main() throws {
+        testJournal()
+        testProtection()
+        testDisplay()
+        testLidMonitor()
+        try testSleepRestoration()
+    }
+
+    static func testJournal() {
+        let suite = "Awake.tests." + UUID().uuidString
+        let storage = UserDefaults(suiteName: suite)!
+        defer { storage.removePersistentDomain(forName: suite) }
+        let journal = Journal(store: storage)
+        journal.record("Проверка")
+        precondition(Journal(store: storage).entries.first?.text == "Проверка")
+        journal.clear()
+        precondition(Journal(store: storage).entries.isEmpty)
+        let session = Session(journal: Journal(store: nil))
+        for i in 0...200 { session.journal.record(String(i)) }
+        precondition(session.journal.entries.count == 200 && session.journal.entries.last?.text == "1")
+        session.journal.clear()
+        session.observeLid(true)
+        session.observeLid(true)
+        session.observeLid(nil)
+        session.observeLid(false)
+        precondition(session.journal.entries.count == 2)
+    }
+
+    static func testProtection() {
+        precondition(Session.restriction(thermal: .nominal, plugged: false, onlyAC: false) == nil)
+        precondition(Session.restriction(thermal: .fair, plugged: true, onlyAC: true) == nil)
+        precondition(Session.restriction(thermal: .serious, plugged: true, onlyAC: false) != nil)
+        precondition(Session.restriction(thermal: .critical, plugged: true, onlyAC: true) != nil)
+        precondition(Session.restriction(thermal: .nominal, plugged: false, onlyAC: true) != nil)
+        for heat in [ProcessInfo.ThermalState.nominal, .serious, .critical] {
+            let test = Session(journal: Journal(store: nil))
+            test.toggleDisplay()
+            test.phase = heat == .critical ? .waiting : .running
+            test.plugged = heat != .nominal
+            let cause = test.checkProtection(thermal: heat, onlyAC: heat == .nominal)
+            precondition(cause != nil && test.display == nil && test.phase == .stopping)
+            precondition(test.message == cause && test.displayMessage == cause)
+            test.plugged = true
+            test.checkProtection(thermal: .nominal, onlyAC: true)
+            precondition(test.display == nil && test.phase == .stopping)
+        }
+        print("Проверены журнал, нагрев и отключение питания")
+    }
+
+    static func testDisplay() {
+        let session = Session(journal: Journal(store: nil))
+        let now = Date()
+        precondition(!DisplaySession(minutes: 0).expired(at: .distantFuture))
+        let timed = DisplaySession(minutes: 5, now: now)
+        precondition(!timed.expired(at: now.addingTimeInterval(299)))
+        precondition(timed.expired(at: now.addingTimeInterval(300)))
+        precondition(DisplaySession.lowBattery(15, plugged: false, threshold: 15))
+        precondition(!DisplaySession.lowBattery(16, plugged: false, threshold: 15))
+        precondition(!DisplaySession.lowBattery(10, plugged: true, threshold: 15))
+        precondition(!DisplaySession.lowBattery(1, plugged: false, threshold: 0))
+        let before = sleepDisabled()
+        UserDefaults.standard.register(defaults: ["displayThreshold": 15])
+        session.toggleDisplay()
+        if !session.displayLow {
+            precondition(session.display != nil && session.phase == .idle)
+            precondition(sleepDisabled() == before)
+            session.plugged = false
+            session.percent = 15
+            session.tick()
+            precondition(session.display == nil)
+            session.toggleDisplay()
+            session.toggleDisplay()
+            precondition(session.display == nil && session.phase == .idle)
+        }
+        print("Проверены таймер дисплея, порог заряда и независимость режимов")
+    }
+
+    static func testLidMonitor() {
+        print(
+            "Крышка закрыта", LidMonitor.closed() as Any, "Активен только встроенный экран",
+            LidMonitor.onlyInternalAwake())
+        var lid = LidMonitor()
+        precondition(!lid.shouldSleep(closed: false, internalOnly: true))
+        precondition(!lid.shouldSleep(closed: true, internalOnly: false))
+        precondition(lid.shouldSleep(closed: true, internalOnly: true))
+        precondition(!lid.shouldSleep(closed: nil, internalOnly: true))
+        precondition(!lid.shouldSleep(closed: true, internalOnly: true))
+        precondition(!lid.shouldSleep(closed: false, internalOnly: true))
+        precondition(lid.shouldSleep(closed: true, internalOnly: true))
+    }
+
+    // Подменяем pmset до запуска скрипта. Проверяем и возврат сна после
+    // закрытия канала, и отказ менять чужой запрет сна.
+    static func testSleepRestoration() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let state = dir.appendingPathComponent("flag")
+        let mock = #"""
+            mock() {
+              if [[ $1 == -g ]]; then
+                echo "System-wide power settings:"
+                echo " SleepDisabled $(cat flag)"
+              else
+                echo "$3" >flag
+              fi
+            }
+            """# + "\n" + guardScript.replacingOccurrences(of: "pmset ", with: "mock ")
+        precondition(!mock.contains("pmset"))
+        for initial in ["0", "1"] {
+            try initial.write(to: state, atomically: true, encoding: .utf8)
+            let cat = Process()
+            let pipe = Pipe()
+            let p = Process()
+            cat.executableURL = URL(fileURLWithPath: "/bin/cat")
+            cat.standardInput = pipe
+            try cat.run()
+            p.currentDirectoryURL = dir
+            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = ["-f", "-c", mock, "awake", String(cat.processIdentifier)]
+            try p.run()
+            Thread.sleep(forTimeInterval: 0.5)
+            let active = try String(contentsOf: state, encoding: .utf8)
+            precondition(active.hasPrefix("1"))
+            try pipe.fileHandleForWriting.close()
+            cat.waitUntilExit()
+            p.waitUntilExit()
+            let end = try String(contentsOf: state, encoding: .utf8)
+            precondition(end.hasPrefix(initial) && p.terminationStatus == (initial == "0" ? 0 : 10))
+            print("Проверено", initial, "→ 1 →", initial)
+        }
+    }
+}
