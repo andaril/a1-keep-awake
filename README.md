@@ -65,3 +65,7 @@ open Awake.app
 zsh test.sh
 swift format lint --recursive Sources Tests Tools
 ```
+
+## Лицензия
+
+[MIT](LICENSE) © 2026 andaril
