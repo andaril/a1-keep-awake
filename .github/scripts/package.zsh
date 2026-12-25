@@ -34,7 +34,7 @@ for key in CFBundleVersion CFBundleShortVersionString; do
 done
 for binary in MacOS/A1KeepAwake Helpers/AwakeHelper; do
     [[ -x "$bundle/Contents/$binary" ]]
-    lipo -verify_arch arm64 "$bundle/Contents/$binary"
+    lipo "$bundle/Contents/$binary" -verify_arch arm64
 done
 [[ -s "$bundle/Contents/Resources/LICENSE" && -s "$bundle/Contents/Resources/Awake.icns" ]]
 digest=$(/usr/bin/openssl dgst -sha256 -r "dist/$archive")
