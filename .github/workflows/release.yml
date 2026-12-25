@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+  # Ручная проверка в любой ветке создаёт только артефакт сборки.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.deleted != true
+    runs-on: macos-26
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for an existing release tag
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          tags=$(git tag --points-at HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && grep -Eq '^v[1-9][0-9]*$' <<< "$tags"; then
+            echo "This commit already has a release tag. Skipping publication."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run tests
+        if: steps.check.outputs.skip != 'true'
+        run: zsh test.sh
+
+      - name: Build, sign and verify the archive
+        id: package
+        if: steps.check.outputs.skip != 'true'
+        run: zsh .github/scripts/package.zsh
+
+      - name: Save ZIP and checksum
+        id: upload
+        if: steps.package.outputs.tag != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.build.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # Собранный код не исполняется в задаче с доступом на запись.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+
+      - name: Publish the tested master commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[1-9][0-9]*$ ]]
+          zip="a1-Keep-Awake-$TAG.zip"
+          sha256sum "$zip" | cmp - "$zip.sha256"
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/master" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "master has moved. Skipping the superseded build."
+            exit 0
+          fi
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            echo "Tag $TAG already exists. Refusing to reuse it." >&2
+            exit 1
+          fi
+          gh release create "$TAG" "$zip" "$zip.sha256" \
+            --target "$GITHUB_SHA" --title "a1 Keep Awake $TAG" \
+            --generate-notes --notes "Apple silicon · macOS 14+ · Ad hoc signed, not notarized. [Installation](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.md) · [Установка](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.ru.md)"
