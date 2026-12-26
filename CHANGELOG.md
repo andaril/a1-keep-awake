@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+## v10
+
+### Fixed
+
+- If macOS misses a power notification, the app now rechecks the power source and battery level. AC-only modes stop after unplugging, and battery cutoffs still apply. The fallback runs every 3 seconds in closed-lid mode and normally once a minute in display-only mode.
+
 ## v9
 
 ### Added
@@ -42,6 +48,12 @@
 <a id="ru"></a>
 
 ## Ещё не выпущено
+
+## v10 (RU)
+
+### Исправлено
+
+- Если macOS пропустит уведомление, приложение повторно проверит источник питания и заряд батареи. При отключении зарядки режимы с настройкой «Только от сети» завершатся, а ограничения по уровню заряда продолжат действовать. В режиме закрытой крышки резервная проверка выполняется каждые 3 секунды, при включённом только режиме дисплея — обычно раз в минуту.
 
 ## v9 (RU)
 
