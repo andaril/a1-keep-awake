@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+## v8
+
+### Fixed
+
+- The cup menu and its duration submenu now follow the selected appearance even when the main window is hidden.
+
 ## v7
 
 ### Added
@@ -30,6 +36,12 @@
 <a id="ru"></a>
 
 ## Ещё не выпущено
+
+## v8 (RU)
+
+### Исправлено
+
+- Меню чашки и подменю длительности теперь используют выбранную тему даже при скрытом окне.
 
 ## v7 (RU)
 

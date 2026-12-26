@@ -114,6 +114,13 @@ extension AppDelegate {
     // Собираем меню при открытии, чтобы показать текущий таймер и состояние режимов.
     private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
+        // SwiftUI задаёт тему только окну. При скрытом старте окна может ещё не быть.
+        switch UserDefaults.standard.string(forKey: "theme") {
+        case "dark": menu.appearance = NSAppearance(named: .darkAqua)
+        case "light": menu.appearance = NSAppearance(named: .aqua)
+        default: menu.appearance = NSApp.effectiveAppearance
+        }
+
         func add(_ name: String, _ action: Selector?, to parent: NSMenu) -> NSMenuItem {
             let entry = parent.addItem(withTitle: name, action: action, keyEquivalent: "")
             entry.target = self
@@ -127,6 +134,7 @@ extension AppDelegate {
             _ = add(tr("Indefinitely", "Бессрочно"), nil, to: menu)
         }
         let choices = NSMenu()
+        choices.appearance = menu.appearance
         let selected = UserDefaults.standard.integer(forKey: "displayMinutes")
         for m in displayDurations {
             let choice = add(durationLabel(m), #selector(choose(_:)), to: choices)
