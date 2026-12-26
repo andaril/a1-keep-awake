@@ -30,8 +30,7 @@ final class BackgroundScheduler {
             { pointer in
                 guard let pointer else { return }
                 let owner = Unmanaged<BackgroundScheduler>.fromOpaque(pointer).takeUnretainedValue()
-                owner.controller.refreshBattery()
-                owner.controller.tick()
+                owner.controller.refreshPowerAndModes()
             }, context)?.takeRetainedValue()
         if let source = powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes) }
 
@@ -110,20 +109,12 @@ final class BackgroundScheduler {
     // Не все прошивки сообщают о закрытии крышки, когда запрещён сон.
     // После завершения сеанса резервный опрос больше не нужен.
     private func configureFallback() {
-        let seconds: Int?
-        switch controller.lid.phase {
-        case .waiting: seconds = powerSource == nil ? 5 : nil
-        case .running: seconds = 3
-        case .idle, .stopping:
-            seconds = controller.active && (powerSource == nil || notifier == 0) ? 5 : nil
-        }
-        if check?.timeInterval != seconds.map({ Double($0) }) {
-            check?.invalidate()
-            check = periodic(seconds) { owner in
-                if owner.powerSource == nil { owner.controller.refreshBattery() }
-                owner.controller.tick()
-            }
-        }
+        let seconds = BackgroundSchedule.fallbackSeconds(
+            lid: controller.lid.phase, displayActive: controller.display.isActive,
+            powerEvents: powerSource != nil, lidEvents: notifier != 0)
+        guard check?.timeInterval != seconds.map(Double.init) else { return }
+        check?.invalidate()
+        check = periodic(seconds) { $0.controller.refreshPowerAndModes() }
     }
 
     // MARK: - Измерения и защита

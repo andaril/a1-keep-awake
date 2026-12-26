@@ -68,8 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             lastLanguage = russian
             configureMainMenu()
         }
-        controller.refreshBattery()
-        controller.tick()
+        controller.refreshPowerAndModes()
         refreshInterface()
         background.configure()
     }
@@ -139,8 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.controller.journal.record(tr("Mac going to sleep.", "Mac переходит в сон."), .sleep)
             case NSWorkspace.didWakeNotification:
                 self.controller.journal.record(tr("Mac woke up.", "Mac вышел из сна."), .sleep)
-                self.controller.refreshBattery()
-                self.controller.tick()
+                self.controller.refreshPowerAndModes()
             case NSWorkspace.screensDidSleepNotification:
                 self.controller.journal.record(tr("Display turned off.", "Дисплей погас."), .screen)
             case NSWorkspace.screensDidWakeNotification:

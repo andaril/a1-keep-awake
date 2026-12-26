@@ -15,4 +15,14 @@ struct BackgroundSchedule: Equatable {
         sensorSeconds = sensors ? max(5, prefs.number("sensorSeconds", 30)) : nil
         historySeconds = saveTemperature || saveBattery ? max(60, prefs.number("historySeconds", 300)) : nil
     }
+
+    // Рабочая подписка не гарантирует доставку каждого события macOS.
+    static func fallbackSeconds(lid: LidPhase, displayActive: Bool, powerEvents: Bool, lidEvents: Bool)
+        -> Int?
+    {
+        if lid == .running { return 3 }
+        guard displayActive || lid == .waiting else { return nil }
+        if !powerEvents || (displayActive && !lidEvents) { return 5 }
+        return 60
+    }
 }

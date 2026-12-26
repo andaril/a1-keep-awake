@@ -8,6 +8,7 @@ final class SleepModeController: ObservableObject {
     let lid: ClosedLidModeController
     let temperature: TemperatureProtection
     private let environment: LidEnvironment
+    private let readBattery: () -> BatteryReading?
     private var updates: AnyCancellable?
     let journal: Journal
     @Published var page = Page.status
@@ -26,9 +27,11 @@ final class SleepModeController: ObservableObject {
 
     init(
         journal: Journal = Journal(), recovery: SleepRecovery = SleepRecovery(),
-        environment: LidEnvironment = LidEnvironment()
+        environment: LidEnvironment = LidEnvironment(),
+        readBattery: @escaping () -> BatteryReading? = BatteryReading.current
     ) {
         self.environment = environment
+        self.readBattery = readBattery
         self.journal = journal
         display = DisplayModeController(journal: journal)
         lid = ClosedLidModeController(journal: journal, recovery: recovery, environment: environment)
@@ -70,7 +73,12 @@ final class SleepModeController: ObservableObject {
 
     // MARK: - Обработка системных событий
 
-    // Вызывается по событиям IOKit и в момент истечения таймера.
+    // Настройки, пробуждение, уведомление питания и резервный таймер используют один путь.
+    func refreshPowerAndModes() {
+        refreshBattery()
+        tick()
+    }
+
     func tick() {
         lid.checkAccessExpiry()
         let closed = environment.closed()
@@ -103,7 +111,7 @@ final class SleepModeController: ObservableObject {
 
     func refreshBattery() {
         // Повторное уведомление IOKit с теми же данными не должно перерисовывать окно.
-        if let battery = BatteryReading.current() {
+        if let battery = readBattery() {
             if percent != battery.percent { percent = battery.percent }
             if plugged != battery.plugged { plugged = battery.plugged }
         }

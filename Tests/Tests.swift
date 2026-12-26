@@ -31,6 +31,7 @@ struct Tests {
         testDisplay()
         testLidMonitor()
         testSleepModeBehavior()
+        testLiveSettings()
         try testRecoverySnapshot()
         try testSleepRestoration()
     }
