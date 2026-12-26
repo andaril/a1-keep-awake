@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## v9
+
 ### Added
 
 - **Keep external displays on** prevents idle display sleep during a closed-lid session with an external monitor connected.
@@ -40,6 +42,8 @@
 <a id="ru"></a>
 
 ## Ещё не выпущено
+
+## v9 (RU)
 
 ### Добавлено
 
