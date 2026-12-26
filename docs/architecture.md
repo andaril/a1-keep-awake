@@ -5,18 +5,18 @@
 ## Design decisions
 
 - **One process for the window and menu.** A hidden launch defers window creation until first use. Closing the window keeps it available for reuse. In a separate comparison, destroying the window saved about 3.4 MiB after 15 cycles. A separate UI process would require session synchronization and reconnection handling. Its potential savings have not been measured.
-- **System events and targeted checks.** Power and thermal changes arrive through notifications. During closed-lid mode the app also checks every three seconds because lid notifications can be missed. Sensor readings and chart recording have independent timers.
+- **System events and fallback checks.** Settings changes, power notifications and wake events refresh the power source and recheck both modes. A single fallback timer repeats the check every 3 seconds in closed-lid mode, otherwise every 60 seconds while display mode is active or closed-lid mode is starting. If a required subscription is unavailable, the 60-second interval drops to 5 seconds. The timer stops when both modes end. Sensors and charts use separate timers.
 - **Temporary helper.** Changing the system sleep restriction requires administrator privileges. Keeping a helper for the approved interval allows repeated sessions without storing passwords or installing a persistent service.
 - **Local history.** SQLite stores events and readings on the Mac. The app uses the same database for viewing and user-initiated exports.
 
 ## Authorization and sleep restoration
 
-- [sudo and system authorization](../Sources/Core/HelperLaunch.swift#L27-L59). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
-- [Local connection](../Sources/Core/GuardChannel.swift). The app checks that the helper runs as root. The helper checks the app’s process ID and accepts [three session commands](../Sources/Core/GuardProtocol.swift) — confirm readiness, disable sleep and restore sleep.
-- [Recovery](../Sources/Core/SleepRecovery.swift). A pending marker is saved atomically before a session request and cleared once normal sleep is verified. For manual recovery a separate one-shot helper accepts only `recover`, checks the current state and can only allow sleep. The privileged process never reads the user snapshot.
-- [Copy verification](../Sources/Core/HelperLaunch.swift#L12-L25). Before launch, `/bin/sh` copies the helper into a private, root-owned temporary directory and compares its SHA-256 against the digest embedded in the app. Normal exit removes the copy. This detects replacement of the helper alone. It cannot protect against replacement of the entire app.
+- [sudo and system authorization](../Sources/Core/PrivilegedAccess/HelperLaunch.swift#L27-L59). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
+- [Local connection](../Sources/Core/PrivilegedAccess/GuardChannel.swift). The app checks that the helper runs as root. The helper checks the app’s process ID and accepts [three session commands](../Sources/Core/PrivilegedAccess/GuardProtocol.swift) — confirm readiness, disable sleep and restore sleep.
+- [Recovery](../Sources/Core/Power/SleepRecovery.swift). A pending marker is saved atomically before a session request and cleared once normal sleep is verified. For manual recovery a separate one-shot helper accepts only `recover`, checks the current state and can only allow sleep. The privileged process never reads the user snapshot.
+- [Copy verification](../Sources/Core/PrivilegedAccess/HelperLaunch.swift#L12-L25). Before launch, `/bin/sh` copies the helper into a private, root-owned temporary directory and compares its SHA-256 against the digest embedded in the app. Normal exit removes the copy. This detects replacement of the helper alone. It cannot protect against replacement of the entire app.
 - [Swift helper](../Sources/Helper/main.swift). The helper checks that sleep is allowed before running `pmset -a disablesleep 1`. This affects the **whole Mac** on all power sources. The display timeout and power mode remain unchanged.
-- [Restoring sleep](../Sources/Core/ClosedLidModeController.swift). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
+- [Restoring sleep](../Sources/Core/ClosedLid/ClosedLidModeController.swift). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
 
 ## Source guide
 
@@ -28,30 +28,30 @@ Start with `Sources/App/main.swift`. It starts AppKit and hands control to `AppD
 | [`Sources/App/BackgroundScheduler.swift`](../Sources/App/BackgroundScheduler.swift) | Power and lid notifications, deadlines and optional timers |
 | [`Sources/Core/Preferences.swift`](../Sources/Core/Preferences.swift) | Language, menu actions and settings pages |
 | [`Sources/Core/BackgroundSchedule.swift`](../Sources/Core/BackgroundSchedule.swift) | Sampling and history intervals |
-| [`Sources/Core/TemperatureThresholds.swift`](../Sources/Core/TemperatureThresholds.swift) | Sensor thresholds, delay and which modes to stop |
-| [`Sources/Core/PowerRestrictions.swift`](../Sources/Core/PowerRestrictions.swift) | Battery readings and shared and per-mode restrictions |
-| [`Sources/Core/DisplaySleepPreventer.swift`](../Sources/Core/DisplaySleepPreventer.swift) | Lifetime of a display sleep assertion |
-| [`Sources/Core/Temperature.swift`](../Sources/Core/Temperature.swift) | Experimental sensor readings |
+| [`Sources/Core/Temperature/TemperatureThresholds.swift`](../Sources/Core/Temperature/TemperatureThresholds.swift) | Sensor thresholds, delay and which modes to stop |
+| [`Sources/Core/Power/PowerRestrictions.swift`](../Sources/Core/Power/PowerRestrictions.swift) | Battery readings and shared and per-mode restrictions |
+| [`Sources/Core/Display/DisplaySleepPreventer.swift`](../Sources/Core/Display/DisplaySleepPreventer.swift) | Lifetime of a display sleep assertion |
+| [`Sources/Core/Temperature/Temperature.swift`](../Sources/Core/Temperature/Temperature.swift) | Experimental sensor readings |
 | [`Sources/App/StatusMenu.swift`](../Sources/App/StatusMenu.swift) | Cup clicks, menu actions, and menu state |
 | [`Sources/Views/MainView.swift`](../Sources/Views/MainView.swift) | Sidebar and page selection |
 | [`Sources/Views/StatusView.swift`](../Sources/Views/StatusView.swift) | Mode controls and visible countdowns |
 | [`Sources/Views/SystemComparison.swift`](../Sources/Views/SystemComparison.swift) | Power settings before and during sessions |
-| [`Sources/Core/PowerReport.swift`](../Sources/Core/PowerReport.swift) | Read-only power reports and snapshots |
+| [`Sources/Core/Power/PowerReport.swift`](../Sources/Core/Power/PowerReport.swift) | Read-only power reports and snapshots |
 | [`Sources/Core/AppIdentity.swift`](../Sources/Core/AppIdentity.swift) | App name and one-time preference migration |
 | [`Sources/Core/SleepModeController.swift`](../Sources/Core/SleepModeController.swift) | Event order and shared mode restrictions |
-| [`Sources/Core/DisplayModeController.swift`](../Sources/Core/DisplayModeController.swift) | Display mode, pause and deadline |
-| [`Sources/Core/ClosedLidModeController.swift`](../Sources/Core/ClosedLidModeController.swift) | Authorization, closed-lid mode and sleep restoration |
-| [`Sources/Core/LidEnvironment.swift`](../Sources/Core/LidEnvironment.swift) | System operations replaced in tests |
-| [`Sources/Core/TemperatureProtection.swift`](../Sources/Core/TemperatureProtection.swift) | System thermal state, sensor readings and alerts |
+| [`Sources/Core/Display/DisplayModeController.swift`](../Sources/Core/Display/DisplayModeController.swift) | Display mode, pause and deadline |
+| [`Sources/Core/ClosedLid/ClosedLidModeController.swift`](../Sources/Core/ClosedLid/ClosedLidModeController.swift) | Authorization, closed-lid mode and sleep restoration |
+| [`Sources/Core/ClosedLid/LidEnvironment.swift`](../Sources/Core/ClosedLid/LidEnvironment.swift) | System operations replaced in tests |
+| [`Sources/Core/Temperature/TemperatureProtection.swift`](../Sources/Core/Temperature/TemperatureProtection.swift) | System thermal state, sensor readings and alerts |
 | [`Sources/Views/LidDurationPicker.swift`](../Sources/Views/LidDurationPicker.swift) | Shared duration picker in Status and Settings |
-| [`Sources/Core/DisplaySession.swift`](../Sources/Core/DisplaySession.swift) | Display session deadline and battery threshold |
-| [`Sources/Core/LidMonitor.swift`](../Sources/Core/LidMonitor.swift) | Lid sensor and connected display checks |
-| [`Sources/Core/PrivilegedHelperClient.swift`](../Sources/Core/PrivilegedHelperClient.swift) | Helper lifecycle and command replies |
-| [`Sources/Core/HelperLaunch.swift`](../Sources/Core/HelperLaunch.swift) | Helper verification and system authorization |
-| [`Sources/Core/JournalCSV.swift`](../Sources/Core/JournalCSV.swift) | CSV field formatting |
+| [`Sources/Core/Display/DisplaySession.swift`](../Sources/Core/Display/DisplaySession.swift) | Display session deadline and battery threshold |
+| [`Sources/Core/ClosedLid/LidMonitor.swift`](../Sources/Core/ClosedLid/LidMonitor.swift) | Lid sensor and connected display checks |
+| [`Sources/Core/PrivilegedAccess/PrivilegedHelperClient.swift`](../Sources/Core/PrivilegedAccess/PrivilegedHelperClient.swift) | Helper lifecycle and command replies |
+| [`Sources/Core/PrivilegedAccess/HelperLaunch.swift`](../Sources/Core/PrivilegedAccess/HelperLaunch.swift) | Helper verification and system authorization |
+| [`Sources/Core/Journal/JournalCSV.swift`](../Sources/Core/Journal/JournalCSV.swift) | CSV field formatting |
 | [`Sources/Helper/PrivilegedHelperService.swift`](../Sources/Helper/PrivilegedHelperService.swift) | PID checks, commands, access lifetime and sleep restoration |
-| [`Sources/Core/Journal.swift`](../Sources/Core/Journal.swift) | Event storage and history clearing |
-| [`Sources/Core/HistorySeries.swift`](../Sources/Core/HistorySeries.swift) | Statistics and chart points with preserved peaks |
+| [`Sources/Core/Journal/Journal.swift`](../Sources/Core/Journal/Journal.swift) | Event storage and history clearing |
+| [`Sources/Core/Journal/HistorySeries.swift`](../Sources/Core/Journal/HistorySeries.swift) | Statistics and chart points with preserved peaks |
 | [`Tests/Benchmarks/main.swift`](../Tests/Benchmarks/main.swift) | Isolated resource checks and process counters |
 | [`Tools/Icon.swift`](../Tools/Icon.swift) | Build-time icon generation |
 | [`Tests/Tests.swift`](../Tests/Tests.swift) | Scenario tests that run without launching the app |
@@ -82,6 +82,8 @@ The [benchmark](../Tests/Benchmarks/main.swift) uses an optimized Swift build (`
 Memory is `ri_phys_footprint` at the end of each interval. CPU is the average percentage of one core over 5–12 seconds. Results vary with hardware and load. The tests excluded closed-lid mode, the privileged helper, other processes, WindowServer and energy usage.
 
 The first command runs the scenarios. The second reads counters from a running instance for about 30 seconds. The third checks the test process for leaks.
+
+Run `zsh benchmark.sh --power` to measure CPU, memory, interrupt wakeups and disk writes without a window, sensors or logging. It simulates a closed lid without the helper, prevents display sleep for 65 seconds and measures idle load again after stopping. Check counts include system events. This does not directly measure battery drain.
 
 ```sh
 zsh benchmark.sh

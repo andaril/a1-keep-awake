@@ -5,18 +5,18 @@
 ## Принятые решения
 
 - **Окно и меню в одном процессе.** При скрытом запуске окно создаётся только по запросу. При закрытии оно остаётся в памяти. В сравнительном тесте уничтожение окна после 15 циклов сэкономило около 3,4 МиБ. Вынос интерфейса в отдельный процесс потребовал бы синхронизировать состояние сеансов и обрабатывать разрывы связи. Выигрыш такого разделения не измерялся.
-- **Системные события и выборочные проверки.** Приложение получает уведомления о питании и нагреве. Во время работы с закрытой крышкой оно дополнительно проверяет состояние каждые три секунды, поскольку уведомление о закрытии может не прийти. Опрос датчиков и запись графиков имеют отдельные таймеры.
+- **Системные события и резервная проверка.** При изменении настроек, уведомлении о питании и пробуждении приложение перечитывает питание и проверяет оба режима. На случай пропущенного события один таймер повторяет проверку каждые 3 секунды в режиме крышки, иначе раз в минуту при активном дисплее или ожидании запуска крышки. Если нужная подписка недоступна, минутный интервал сокращается до 5 секунд. После остановки обоих режимов таймер выключается. У датчиков и графиков отдельные таймеры.
 - **Временный помощник.** Права администратора нужны для изменения системного запрета сна. Ограниченный срок работы помощника позволяет повторно включать режим без хранения пароля и установки постоянной службы.
 - **Локальный журнал.** SQLite хранит события и измерения на Mac. Для просмотра и экспорта используется та же база. Экспорт запускает пользователь.
 
 ## Авторизация и восстановление сна
 
-- [Вызов sudo и системного диалога](../Sources/Core/HelperLaunch.swift#L27-L59). В пакет приложения входит Swift-помощник. Touch ID зависит от настройки `sudo`. Запасной вариант — «Войти через системное окно…». Приложение не хранит пароль, не меняет `sudoers` и не устанавливает постоянную службу.
-- [Локальное соединение](../Sources/Core/GuardChannel.swift). Приложение проверяет, что помощник работает от имени root. Помощник сверяет PID приложения и принимает [три команды сеанса](../Sources/Core/GuardProtocol.swift) — подтвердить готовность, запретить сон и восстановить сон.
-- [Восстановление](../Sources/Core/SleepRecovery.swift). До запроса запуска атомарно сохраняется отметка о сеансе. После подтверждения возврата сна отметка удаляется. Для ручного восстановления отдельный одноразовый помощник принимает только команду `recover`, сам проверяет состояние и может лишь разрешить сон. Привилегированный процесс не читает пользовательский снимок.
-- [Проверка копии](../Sources/Core/HelperLaunch.swift#L12-L25). Перед запуском `/bin/sh` копирует помощник в закрытый временный каталог root и сверяет SHA-256 копии со значением, встроенным в приложение. При обычном завершении копия удаляется. Проверка выявляет подмену отдельного помощника. Она не защищает от замены всего приложения.
+- [Вызов sudo и системного диалога](../Sources/Core/PrivilegedAccess/HelperLaunch.swift#L27-L59). В пакет приложения входит Swift-помощник. Touch ID зависит от настройки `sudo`. Запасной вариант — «Войти через системное окно…». Приложение не хранит пароль, не меняет `sudoers` и не устанавливает постоянную службу.
+- [Локальное соединение](../Sources/Core/PrivilegedAccess/GuardChannel.swift). Приложение проверяет, что помощник работает от имени root. Помощник сверяет PID приложения и принимает [три команды сеанса](../Sources/Core/PrivilegedAccess/GuardProtocol.swift) — подтвердить готовность, запретить сон и восстановить сон.
+- [Восстановление](../Sources/Core/Power/SleepRecovery.swift). До запроса запуска атомарно сохраняется отметка о сеансе. После подтверждения возврата сна отметка удаляется. Для ручного восстановления отдельный одноразовый помощник принимает только команду `recover`, сам проверяет состояние и может лишь разрешить сон. Привилегированный процесс не читает пользовательский снимок.
+- [Проверка копии](../Sources/Core/PrivilegedAccess/HelperLaunch.swift#L12-L25). Перед запуском `/bin/sh` копирует помощник в закрытый временный каталог root и сверяет SHA-256 копии со значением, встроенным в приложение. При обычном завершении копия удаляется. Проверка выявляет подмену отдельного помощника. Она не защищает от замены всего приложения.
 - [Swift-помощник](../Sources/Helper/main.swift). Перед запуском помощник проверяет, что сон разрешён. Команда `pmset -a disablesleep 1` запрещает сон **для всего Mac** при любом источнике питания. Таймер экрана и режим энергопотребления сохраняются.
-- [Восстановление сна](../Sources/Core/ClosedLidModeController.swift). При выключении режима или разрыве соединения помощник снимает свой запрет командой `pmset -a disablesleep 0` и проверяет результат. Приложение дополнительно проверяет состояние при завершении сеанса.
+- [Восстановление сна](../Sources/Core/ClosedLid/ClosedLidModeController.swift). При выключении режима или разрыве соединения помощник снимает свой запрет командой `pmset -a disablesleep 0` и проверяет результат. Приложение дополнительно проверяет состояние при завершении сеанса.
 
 ## Карта исходников
 
@@ -28,30 +28,30 @@
 | [`Sources/App/BackgroundScheduler.swift`](../Sources/App/BackgroundScheduler.swift) | События питания и крышки, сроки сеансов и таймеры измерений |
 | [`Sources/Core/Preferences.swift`](../Sources/Core/Preferences.swift) | Язык, меню и страницы настроек |
 | [`Sources/Core/BackgroundSchedule.swift`](../Sources/Core/BackgroundSchedule.swift) | Интервалы измерений и записи истории |
-| [`Sources/Core/TemperatureThresholds.swift`](../Sources/Core/TemperatureThresholds.swift) | Порог датчика, задержка и выбор режима для остановки |
-| [`Sources/Core/PowerRestrictions.swift`](../Sources/Core/PowerRestrictions.swift) | Показания батареи и общие и индивидуальные ограничения режимов |
-| [`Sources/Core/DisplaySleepPreventer.swift`](../Sources/Core/DisplaySleepPreventer.swift) | Установка и снятие временного запрета на отключение экрана |
-| [`Sources/Core/Temperature.swift`](../Sources/Core/Temperature.swift) | Экспериментальное чтение датчиков |
+| [`Sources/Core/Temperature/TemperatureThresholds.swift`](../Sources/Core/Temperature/TemperatureThresholds.swift) | Порог датчика, задержка и выбор режима для остановки |
+| [`Sources/Core/Power/PowerRestrictions.swift`](../Sources/Core/Power/PowerRestrictions.swift) | Показания батареи и общие и индивидуальные ограничения режимов |
+| [`Sources/Core/Display/DisplaySleepPreventer.swift`](../Sources/Core/Display/DisplaySleepPreventer.swift) | Установка и снятие временного запрета на отключение экрана |
+| [`Sources/Core/Temperature/Temperature.swift`](../Sources/Core/Temperature/Temperature.swift) | Экспериментальное чтение датчиков |
 | [`Sources/App/StatusMenu.swift`](../Sources/App/StatusMenu.swift) | Клики по чашке, пункты меню и их состояние |
 | [`Sources/Views/MainView.swift`](../Sources/Views/MainView.swift) | Боковая панель и выбор раздела |
 | [`Sources/Views/StatusView.swift`](../Sources/Views/StatusView.swift) | Управление режимами и видимые счётчики |
 | [`Sources/Views/SystemComparison.swift`](../Sources/Views/SystemComparison.swift) | Настройки питания до включения и во время сеанса |
-| [`Sources/Core/PowerReport.swift`](../Sources/Core/PowerReport.swift) | Чтение параметров питания и исходных значений |
+| [`Sources/Core/Power/PowerReport.swift`](../Sources/Core/Power/PowerReport.swift) | Чтение параметров питания и исходных значений |
 | [`Sources/Core/AppIdentity.swift`](../Sources/Core/AppIdentity.swift) | Название приложения и однократный перенос прежних настроек |
 | [`Sources/Core/SleepModeController.swift`](../Sources/Core/SleepModeController.swift) | Порядок событий и ограничения двух режимов |
-| [`Sources/Core/DisplayModeController.swift`](../Sources/Core/DisplayModeController.swift) | Запуск дисплея, пауза и таймер |
-| [`Sources/Core/ClosedLidModeController.swift`](../Sources/Core/ClosedLidModeController.swift) | Авторизация, работа с крышкой и восстановление сна |
-| [`Sources/Core/LidEnvironment.swift`](../Sources/Core/LidEnvironment.swift) | Системные операции, заменяемые в тестах |
-| [`Sources/Core/TemperatureProtection.swift`](../Sources/Core/TemperatureProtection.swift) | Нагрев macOS, оценка показаний и предупреждения |
+| [`Sources/Core/Display/DisplayModeController.swift`](../Sources/Core/Display/DisplayModeController.swift) | Запуск дисплея, пауза и таймер |
+| [`Sources/Core/ClosedLid/ClosedLidModeController.swift`](../Sources/Core/ClosedLid/ClosedLidModeController.swift) | Авторизация, работа с крышкой и восстановление сна |
+| [`Sources/Core/ClosedLid/LidEnvironment.swift`](../Sources/Core/ClosedLid/LidEnvironment.swift) | Системные операции, заменяемые в тестах |
+| [`Sources/Core/Temperature/TemperatureProtection.swift`](../Sources/Core/Temperature/TemperatureProtection.swift) | Нагрев macOS, оценка показаний и предупреждения |
 | [`Sources/Views/LidDurationPicker.swift`](../Sources/Views/LidDurationPicker.swift) | Общий выбор длительности в статусе и настройках |
-| [`Sources/Core/DisplaySession.swift`](../Sources/Core/DisplaySession.swift) | Срок действия режима дисплея и порог заряда |
-| [`Sources/Core/LidMonitor.swift`](../Sources/Core/LidMonitor.swift) | Датчик крышки и проверка подключённых экранов |
-| [`Sources/Core/PrivilegedHelperClient.swift`](../Sources/Core/PrivilegedHelperClient.swift) | Жизненный цикл помощника и ответы на команды |
-| [`Sources/Core/HelperLaunch.swift`](../Sources/Core/HelperLaunch.swift) | Проверка копии помощника и системная авторизация |
-| [`Sources/Core/JournalCSV.swift`](../Sources/Core/JournalCSV.swift) | Форматирование полей для экспорта CSV |
+| [`Sources/Core/Display/DisplaySession.swift`](../Sources/Core/Display/DisplaySession.swift) | Срок действия режима дисплея и порог заряда |
+| [`Sources/Core/ClosedLid/LidMonitor.swift`](../Sources/Core/ClosedLid/LidMonitor.swift) | Датчик крышки и проверка подключённых экранов |
+| [`Sources/Core/PrivilegedAccess/PrivilegedHelperClient.swift`](../Sources/Core/PrivilegedAccess/PrivilegedHelperClient.swift) | Жизненный цикл помощника и ответы на команды |
+| [`Sources/Core/PrivilegedAccess/HelperLaunch.swift`](../Sources/Core/PrivilegedAccess/HelperLaunch.swift) | Проверка копии помощника и системная авторизация |
+| [`Sources/Core/Journal/JournalCSV.swift`](../Sources/Core/Journal/JournalCSV.swift) | Форматирование полей для экспорта CSV |
 | [`Sources/Helper/PrivilegedHelperService.swift`](../Sources/Helper/PrivilegedHelperService.swift) | Проверка PID, команды, срок доступа и возврат сна |
-| [`Sources/Core/Journal.swift`](../Sources/Core/Journal.swift) | Хранение событий и очистка истории |
-| [`Sources/Core/HistorySeries.swift`](../Sources/Core/HistorySeries.swift) | Статистика и подготовка точек графика с сохранением пиков |
+| [`Sources/Core/Journal/Journal.swift`](../Sources/Core/Journal/Journal.swift) | Хранение событий и очистка истории |
+| [`Sources/Core/Journal/HistorySeries.swift`](../Sources/Core/Journal/HistorySeries.swift) | Статистика и подготовка точек графика с сохранением пиков |
 | [`Tests/Benchmarks/main.swift`](../Tests/Benchmarks/main.swift) | Изолированные замеры и чтение счётчиков процесса |
 | [`Tools/Icon.swift`](../Tools/Icon.swift) | Генерация иконки при сборке |
 | [`Tests/Tests.swift`](../Tests/Tests.swift) | Проверки по сценариям без запуска приложения |
@@ -82,6 +82,8 @@ swift format lint --strict --recursive Sources Tests Tools
 Память — `ri_phys_footprint` в конце интервала. CPU — средняя доля одного ядра за 5–12 секунд. Значения зависят от модели и нагрузки. Режим закрытой крышки, привилегированный помощник, другие процессы, WindowServer и расход энергии не измерялись.
 
 Первая команда запускает сценарии, вторая около 30 секунд читает счётчики запущенного приложения, третья проверяет тестовый процесс на утечки.
+
+Для проверки фоновой нагрузки запустите `zsh benchmark.sh --power`. Тест измеряет CPU, память, пробуждения от прерываний и запись на диск без окна, датчиков и журнала. Он имитирует закрытие крышки без запуска помощника, затем на 65 секунд запрещает гасить дисплей и проверяет нагрузку после остановки. Счётчик проверок включает системные события. Расход батареи напрямую не измеряется.
 
 ```sh
 zsh benchmark.sh

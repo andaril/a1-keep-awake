@@ -69,7 +69,7 @@ If you received a ZIP, verify its source before opening it. Extract the app, mov
 
 ## Why does the app ask for `sudo`?
 
-**Closed-lid mode and manual sleep recovery require administrator privileges.** That includes a request at launch if you enable that option. Display mode uses a [temporary macOS activity](Sources/Core/DisplaySleepPreventer.swift). Reading power settings, monitoring sensors and viewing history do not require `sudo`.
+**Closed-lid mode and manual sleep recovery require administrator privileges.** That includes a request at launch if you enable that option. Display mode uses a [temporary macOS activity](Sources/Core/Display/DisplaySleepPreventer.swift). Reading power settings, monitoring sensors and viewing history do not require `sudo`.
 
 Choose a policy in **Settings → Modes → Closed-lid authorization**.
 
@@ -82,9 +82,9 @@ Choose a policy in **Settings → Modes → Closed-lid authorization**.
 
 **Stopping the mode restores normal sleep immediately.** During the selected interval, a privileged helper stays in memory so the app can disable sleep again without another prompt. Expiry leaves a running session alone. **Revoke access** ends both the closed-lid session and the helper. Stop the mode before changing the policy. Only the policy preference survives quitting.
 
-- [sudo and system authorization](Sources/Core/HelperLaunch.swift#L27-L59). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
+- [sudo and system authorization](Sources/Core/PrivilegedAccess/HelperLaunch.swift#L27-L59). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
 - [Swift helper](Sources/Helper/main.swift). The helper checks that sleep is allowed before running `pmset -a disablesleep 1`. This affects the **whole Mac** on all power sources. The display timeout and power mode remain unchanged.
-- [Restoring sleep](Sources/Core/ClosedLidModeController.swift). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
+- [Restoring sleep](Sources/Core/ClosedLid/ClosedLidModeController.swift). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
 
 Avoid changing `disablesleep` in another utility during a session. Power loss or forcibly terminating the helper can interrupt recovery.
 
@@ -110,8 +110,8 @@ If `SleepDisabled` is 0 or absent, check **Sleep blockers** for other processes.
 ## Settings and local data
 
 - **Power and battery.** Set independent time limits, stop at low charge (15% by default) or require AC power. Unplugging stops AC-only sessions. Reconnecting does not restart them.
-- **Temperature.** By default, a serious or critical macOS thermal state stops both modes. Optional per-sensor limits can warn you or end sessions after a delay. [Sensor readings](Sources/Core/Temperature.swift) use an unofficial interface and can be missing or inaccurate. Keep the macOS thermal check enabled.
-- **History.** Filter events, record battery and temperature charts independently and export CSV. The local [SQLite database](Sources/Core/Journal.swift) is stored at `~/Library/Application Support/net.andaril.keepawake/history.sqlite`. Default limits are 7 days and 10 MiB. Turning recording off preserves existing entries.
+- **Temperature.** By default, a serious or critical macOS thermal state stops both modes. Optional per-sensor limits can warn you or end sessions after a delay. [Sensor readings](Sources/Core/Temperature/Temperature.swift) use an unofficial interface and can be missing or inaccurate. Keep the macOS thermal check enabled.
+- **History.** Filter events, record battery and temperature charts independently and export CSV. The local [SQLite database](Sources/Core/Journal/Journal.swift) is stored at `~/Library/Application Support/net.andaril.keepawake/history.sqlite`. Default limits are 7 days and 10 MiB. Turning recording off preserves existing entries.
 - **Diagnostics.** Status compares the original settings with each mode. Power settings explains the values for AC and battery. Sleep blockers lists active restrictions.
 
 <a id="privacy"></a>

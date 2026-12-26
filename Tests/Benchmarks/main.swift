@@ -46,6 +46,53 @@ if CommandLine.arguments.count == 2, let pid = pid_t(CommandLine.arguments[1]), 
     dispatchMain()
 }
 
+// Длинные интервалы захватывают даже минутный таймер. Работает реальный
+// планировщик без окна, системный сон и физическая крышка не затрагиваются.
+if CommandLine.arguments.dropFirst().first == "--power" {
+    Task { @MainActor in
+        UserDefaults.standard.setVolatileDomain(
+            [
+                "sensors": false, "logEnabled": false, "displayMinutes": 0, "protect": false,
+                "displayThreshold": 0, "displayAC": false, "lidAC": false, "onlyAC": false,
+                "stopOnOpen": false, "keepExternal": false, "systemProtection": false,
+            ], forName: UserDefaults.argumentDomain)
+        var closed = true
+        var checks = 0
+        let environment = LidEnvironment(
+            closed: {
+                checks += 1
+                return closed
+            }, screens: { .other }, sleepLocked: { true },
+            requestDisplaySleep: { preconditionFailure("Неожиданная команда отключения экрана") })
+        let modes = SleepModeController(journal: Journal(store: nil), environment: environment)
+        let scheduler = BackgroundScheduler(modes)
+        modes.onModeChange = { [weak scheduler] in scheduler?.configure() }
+        modes.refreshBattery()
+        scheduler.start()
+        await measure("idle", 12)
+        modes.lid.phase = .running
+        scheduler.configure()
+        await measure("lid-simulated", 31)
+        precondition(modes.lid.isActive)
+        print("lid checks", checks)
+        closed = false
+        modes.lid.stop()
+        modes.lid.phase = .idle
+        checks = 0
+        modes.display.start(blockedBy: nil, closed: closed)
+        await measure("display", 65)
+        precondition(modes.display.preventsIdleSleep)
+        print("display checks", checks)
+        modes.display.stop()
+        checks = 0
+        await measure("stopped", 12)
+        print("checks after stop", checks)
+        withExtendedLifetime(scheduler) {}
+        exit(0)
+    }
+    RunLoop.main.run()
+}
+
 // Отдельный процесс, временная база и настройки. Привилегированный режим не запускается.
 let app = NSApplication.shared
 let prefs = UserDefaults.standard
