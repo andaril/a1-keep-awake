@@ -3,7 +3,7 @@ import Foundation
 // Отдельный процесс для проверки сокета и аварийного завершения приложения.
 // Производственный main.swift в эту сборку не входит.
 let args = CommandLine.arguments
-let service = GuardService {
+let service = PrivilegedHelperService {
     guard let value = try? String(contentsOfFile: "flag", encoding: .utf8), ["0", "1"].contains(value) else {
         return nil
     }

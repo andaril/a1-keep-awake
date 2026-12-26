@@ -15,6 +15,8 @@ A native Swift app for macOS that controls display sleep and MacBook lid sleep i
 
 Each mode has its own timer and battery cutoff. You can run both together. When you reopen the lid, display mode resumes if its timer is still active.
 
+Under **Modes → Run with lid closed**, turn on **Keep external displays on** to prevent idle display sleep during a closed-lid session. This option is off by default and works independently of **Keep display on**. It applies to all active screens until you open the lid, disconnect the last external display or end the session. macOS controls the built-in panel while an external display is connected.
+
 ![a1 Keep Awake showing an active display session and the Mac’s power settings](docs/status.png)
 
 *In this example, another session already holds the sleep lock, so closed-lid mode is unavailable.*
@@ -67,7 +69,7 @@ If you received a ZIP, verify its source before opening it. Extract the app, mov
 
 ## Why does the app ask for `sudo`?
 
-**Closed-lid mode and manual sleep recovery require administrator privileges.** That includes a request at launch if you enable that option. Display mode uses a [temporary macOS activity](Sources/Core/Session.swift#L275-L291). Reading power settings, monitoring sensors and viewing history do not require `sudo`.
+**Closed-lid mode and manual sleep recovery require administrator privileges.** That includes a request at launch if you enable that option. Display mode uses a [temporary macOS activity](Sources/Core/DisplaySleepPreventer.swift). Reading power settings, monitoring sensors and viewing history do not require `sudo`.
 
 Choose a policy in **Settings → Modes → Closed-lid authorization**.
 
@@ -81,8 +83,8 @@ Choose a policy in **Settings → Modes → Closed-lid authorization**.
 **Stopping the mode restores normal sleep immediately.** During the selected interval, a privileged helper stays in memory so the app can disable sleep again without another prompt. Expiry leaves a running session alone. **Revoke access** ends both the closed-lid session and the helper. Stop the mode before changing the policy. Only the policy preference survives quitting.
 
 - [sudo and system authorization](Sources/Core/HelperLaunch.swift#L27-L59). The Swift helper is bundled with the app. Touch ID depends on the Mac’s `sudo` configuration. **Authorize with macOS…** opens the system dialog as a fallback. The app does not store passwords, modify `sudoers` or install a persistent service.
-- [Swift helper](Helper/main.swift). The helper checks that sleep is allowed before running `pmset -a disablesleep 1`. This affects the **whole Mac** on all power sources. The display timeout and power mode remain unchanged.
-- [Restoring sleep](Sources/Core/Session.swift#L420-L467). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
+- [Swift helper](Sources/Helper/main.swift). The helper checks that sleep is allowed before running `pmset -a disablesleep 1`. This affects the **whole Mac** on all power sources. The display timeout and power mode remain unchanged.
+- [Restoring sleep](Sources/Core/ClosedLidModeController.swift). On stop or disconnection, the helper removes its restriction with `pmset -a disablesleep 0` and verifies the result. The app checks again at the end of the session.
 
 Avoid changing `disablesleep` in another utility during a session. Power loss or forcibly terminating the helper can interrupt recovery.
 

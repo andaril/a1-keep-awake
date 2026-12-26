@@ -3,7 +3,7 @@ import Foundation
 
 /// Единственный клиент соединяется с процессом, который запросил авторизацию.
 /// Через сокет передаются только байты GuardCommand, без путей и аргументов.
-struct GuardService {
+struct PrivilegedHelperService {
     let state: () -> Bool?
     let change: (Bool) -> Bool
 

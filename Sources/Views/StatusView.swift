@@ -1,19 +1,19 @@
 import SwiftUI
 
 struct StatusView: View {
-    @ObservedObject var session: Session
+    @ObservedObject var controller: SleepModeController
     @AppStorage("displayMinutes") var displayMinutes = 0
     @AppStorage("systemProtection") var protection = true
     @AppStorage("sensors") var sensors = false
     @AppStorage("onlyAC") var onlyAC = false
-    var running: Bool { session.phase == .running }
+    var running: Bool { controller.lid.phase == .running }
     var modeTitle: String {
-        switch session.phase {
+        switch controller.lid.phase {
         case .running: return tr("Ready to close the lid", "Можно закрыть крышку")
         case .waiting: return tr("Waiting for authorization", "Ожидание подтверждения")
         case .stopping: return tr("Restoring sleep settings", "Восстановление настроек сна")
         case .idle:
-            return session.display == nil
+            return !controller.display.isActive
                 ? tr("No active modes", "Оба режима выключены")
                 : tr("Display mode on", "Режим дисплея включён")
         }
@@ -23,89 +23,96 @@ struct StatusView: View {
         Form {
             Section {
                 HStack(spacing: 14) {
-                    Image(systemName: session.active ? "checkmark.circle.fill" : "moon.stars.fill")
-                        .font(.system(size: 30)).foregroundStyle(session.active ? Color.mint : lavender)
+                    Image(systemName: controller.active ? "checkmark.circle.fill" : "moon.stars.fill")
+                        .font(.system(size: 30)).foregroundStyle(controller.active ? Color.mint : lavender)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(modeTitle).font(.headline)
                         Text(
                             tr("Active modes", "Активных режимов")
-                                + " · \( (running ? 1:0) + (session.display == nil ? 0:1))"
+                                + " · \( (running ? 1:0) + (controller.display.isActive ? 1:0))"
                         ).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button(tr("Stop all", "Завершить всё")) {
-                        session.endDisplay()
-                        session.stopLid()
-                    }.disabled(!session.active)
+                        controller.display.stop()
+                        controller.lid.stop()
+                    }.disabled(!controller.active)
                 }.padding(.vertical, 6)
-                if !session.sensorWarning.isEmpty {
-                    Label(session.sensorWarning, systemImage: "exclamationmark.triangle.fill")
+                if !controller.temperature.warning.isEmpty {
+                    Label(controller.temperature.warning, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
-                }
-            }
-            Section {
-                Toggle(isOn: Binding(get: { session.display != nil }, set: { _ in session.toggleDisplay() }))
-                {
-                    Label(tr("Keep display on", "Не гасить дисплей"), systemImage: "display").font(.headline)
-                }
-                if session.display == nil {
-                    Picker(tr("Duration", "Длительность"), selection: $displayMinutes) {
-                        ForEach(displayDurations, id: \.self) { Text(durationLabel($0)).tag($0) }
-                    }
-                } else {
-                    if session.paused {
-                        Text(
-                            tr(
-                                "Resumes when the lid opens if time remains.",
-                                "Возобновится при открытии крышки, если таймер ещё действует."))
-                    }
-                    clock(session.display?.deadline, session.displayStarted)
-                }
-                if !session.displayMessage.isEmpty {
-                    Text(session.displayMessage).foregroundStyle(.secondary)
                 }
             }
             Section {
                 Toggle(
                     isOn: Binding(
-                        get: { running || session.phase == .waiting },
-                        set: { on in if on { session.startLid() } else { session.stopLid() } })
+                        get: { controller.display.isActive }, set: { _ in controller.toggleDisplay() })
+                ) {
+                    Label(tr("Keep display on", "Не гасить дисплей"), systemImage: "display").font(.headline)
+                }
+                if !controller.display.isActive {
+                    Picker(tr("Duration", "Длительность"), selection: $displayMinutes) {
+                        ForEach(displayDurations, id: \.self) { Text(durationLabel($0)).tag($0) }
+                    }
+                } else {
+                    if controller.display.paused {
+                        Text(
+                            tr(
+                                "Resumes when the lid opens if time remains.",
+                                "Возобновится при открытии крышки, если таймер ещё действует."))
+                    }
+                    clock(controller.display.current?.deadline, controller.display.started)
+                }
+                if !controller.display.message.isEmpty {
+                    Text(controller.display.message).foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                Toggle(
+                    isOn: Binding(
+                        get: { controller.lid.isActive },
+                        set: { on in if on { controller.startLid() } else { controller.lid.stop() } })
                 ) {
                     Label(
                         tr("Run with lid closed", "Работа с закрытой крышкой"), systemImage: "laptopcomputer"
                     ).font(.headline)
-                }.disabled(session.phase == .stopping || session.preparingAccess || session.recovering)
-                if session.preparingAccess { Text(tr("Waiting for authorization", "Ожидание подтверждения")) }
-                if running {
-                    clock(session.until, session.started)
-                } else {
-                    Picker(tr("Duration", "Длительность"), selection: $session.minutes) {
-                        ForEach([30, 60, 120, 240, 480, 0], id: \.self) { Text(durationLabel($0)).tag($0) }
-                    }.disabled(session.phase != .idle)
+                }.disabled(
+                    !controller.lid.canToggle)
+                if controller.lid.preparingAccess {
+                    Text(tr("Waiting for authorization", "Ожидание подтверждения"))
                 }
-                if !session.message.isEmpty { Text(session.message).foregroundStyle(.secondary) }
-                if session.fallback {
+                if running {
+                    clock(controller.lid.until, controller.lid.started)
+                } else {
+                    LidDurationPicker(lid: controller.lid)
+                }
+                if !controller.lid.message.isEmpty {
+                    Text(controller.lid.message).foregroundStyle(.secondary)
+                }
+                if controller.lid.fallback {
                     Button(tr("Authorize with macOS…", "Войти через системное окно…")) {
-                        session.retryAuthorization()
+                        controller.retryAuthorization()
                     }
                 }
             }
             Section(tr("This Mac", "Состояние системы")) {
-                SystemComparison(session: session)
+                SystemComparison(controller: controller)
                 if sensors {
-                    ForEach(session.readings.keys.sorted(), id: \.self) { key in
-                        LabeledContent(key, value: String(format: "%.1f °C", session.readings[key] ?? 0))
+                    ForEach(controller.temperature.readings.keys.sorted(), id: \.self) { key in
+                        LabeledContent(
+                            key, value: String(format: "%.1f °C", controller.temperature.readings[key] ?? 0))
                     }
                 }
             }
         }.formStyle(.grouped).toggleStyle(.switch)
-            .onChange(of: session.minutes) { _, value in UserDefaults.standard.set(value, forKey: "duration")
+            .onChange(of: controller.lid.minutes) { _, value in
+                UserDefaults.standard.set(value, forKey: "duration")
             }
     }
 
-    // Секундное обновление ограничено видимым счётчиком. Сроками управляет Background.
+    // Секундное обновление ограничено видимым счётчиком. Сроками управляет BackgroundScheduler.
     @ViewBuilder func clock(_ end: Date?, _ start: Date?) -> some View {
-        if let start, session.visible {
+        if let start, controller.visible {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let seconds = max(
                     0,

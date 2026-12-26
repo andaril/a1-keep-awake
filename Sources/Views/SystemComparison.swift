@@ -5,12 +5,12 @@ private final class CurrentPower: ObservableObject {
 }
 
 struct SystemComparison: View {
-    @ObservedObject var session: Session
+    @ObservedObject var controller: SleepModeController
     @StateObject private var current = CurrentPower()
-    private var idle: Bool { session.display == nil && session.phase == .idle }
-    private var before: PowerSnapshot? { idle ? current.snapshot : session.baseline }
-    private var displayOn: Bool { session.display != nil && !session.paused }
-    private var lidOn: Bool { session.phase == .running }
+    private var idle: Bool { !controller.display.isActive && controller.lid.phase == .idle }
+    private var before: PowerSnapshot? { idle ? current.snapshot : controller.baseline }
+    private var displayOn: Bool { controller.display.preventsIdleSleep }
+    private var lidOn: Bool { controller.lid.phase == .running }
 
     private func timeout(_ value: Int?) -> String {
         guard let value else { return "—" }
@@ -21,14 +21,14 @@ struct SystemComparison: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 16) {
                 Label(
-                    session.plugged ? tr("AC power", "От сети") : tr("Battery", "Аккумулятор"),
-                    systemImage: session.plugged ? "bolt" : "battery.50percent")
+                    controller.plugged ? tr("AC power", "От сети") : tr("Battery", "Аккумулятор"),
+                    systemImage: controller.plugged ? "bolt" : "battery.50percent")
                 Label(
-                    session.lastLid.map {
+                    controller.lastLid.map {
                         $0 ? tr("Lid closed", "Крышка закрыта") : tr("Lid open", "Крышка открыта")
                     } ?? "—", systemImage: "laptopcomputer")
                 Label(
-                    tr("Thermal state · ", "Нагрев · ") + thermalName(session.thermalState),
+                    tr("Thermal state · ", "Нагрев · ") + thermalName(controller.temperature.thermalState),
                     systemImage: "thermometer.medium")
             }.font(.callout)
             Divider()
@@ -44,7 +44,9 @@ struct SystemComparison: View {
                     Text(tr("Idle display", "Экран в простое"))
                     Text(timeout(before?.displayMinutes))
                     Text(tr("Stays on", "Не гаснет")).fontWeight(displayOn ? .semibold : .regular)
-                    Text(tr("macOS timer", "Таймер macOS"))
+                    Text(
+                        controller.lid.keepingExternalAwake
+                            ? tr("Stays on", "Не гаснет") : tr("macOS timer", "Таймер macOS"))
                 }
                 GridRow {
                     Text(tr("Sleep lock", "Запрет сна"))
@@ -65,7 +67,7 @@ struct SystemComparison: View {
                 }
             }.font(.callout).fixedSize(horizontal: false, vertical: true)
             Divider()
-            if session.restorationFailed {
+            if controller.lid.restorationFailed {
                 Text(tr("Sleep restoration could not be verified.", "Восстановление сна не подтверждено."))
                     .foregroundStyle(.orange)
             } else {
@@ -74,17 +76,17 @@ struct SystemComparison: View {
                         "When both modes end, macOS controls sleep and display timeouts again.",
                         "После завершения обоих режимов снова действуют настройки сна и экрана macOS."))
             }
-            if let before, before.plugged != session.plugged {
+            if let before, before.plugged != controller.plugged {
                 Text(
                     before.plugged
                         ? tr("Initial power source · AC", "До включения Mac работал от сети.")
                         : tr("Initial power source · Battery", "До включения Mac работал от аккумулятора."))
             }
-            Button(Page.help.title) { session.page = .help }.buttonStyle(.link)
+            Button(Page.help.title) { controller.page = .help }.buttonStyle(.link)
         }.font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
-            .task(id: [idle, session.visible, session.plugged]) {
-                guard idle, session.visible else { return }
-                let plugged = session.plugged
+            .task(id: [idle, controller.visible, controller.plugged]) {
+                guard idle, controller.visible else { return }
+                let plugged = controller.plugged
                 let snapshot = await Task.detached(priority: .utility) { PowerSnapshot(plugged: plugged) }
                     .value
                 if !Task.isCancelled { current.snapshot = snapshot }

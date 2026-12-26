@@ -2,11 +2,11 @@ import AppKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    let session: Session
-    init(session: Session = Session()) { self.session = session }
+    let controller: SleepModeController
+    init(controller: SleepModeController = SleepModeController()) { self.controller = controller }
     private(set) var window: NSWindow?
     var item: NSStatusItem?
-    lazy var background = Background(session)
+    lazy var background = BackgroundScheduler(controller)
     private var lastLanguage = russian
     func applicationDidFinishLaunching(_ notification: Notification) {
         let prefs = UserDefaults.standard
@@ -14,29 +14,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "protect": true, "duration": 120, "displayMinutes": 0, "displayThreshold": 15,
         ])
         let duration = prefs.integer(forKey: "duration")
-        session.minutes = (0...480).contains(duration) ? duration : 120
-        session.journal.record(tr("\(AppIdentity.name) started.", "\(AppIdentity.name) запущен."), .app)
-        session.refreshBattery()
-        session.checkProtection()
+        controller.lid.minutes = (0...480).contains(duration) ? duration : 120
+        controller.journal.record(tr("\(AppIdentity.name) started.", "\(AppIdentity.name) запущен."), .app)
+        controller.refreshBattery()
+        controller.checkProtection()
         observeSystemEvents()
         configureMainMenu()
-        session.onModeChange = { [weak self] in
+        controller.onModeChange = { [weak self] in
             self?.refreshInterface()
             self?.background.configure()
         }
-        session.visible = false
-        session.inspectRecovery()
-        let interrupted = session.recovery.pending
-        if interrupted { session.page = .recovery }
+        controller.visible = false
+        controller.lid.inspectRecovery()
+        let interrupted = controller.lid.recovery.pending
+        if interrupted { controller.page = .recovery }
         if !interrupted && prefs.bool(forKey: "hiddenStart") { updateAppIcons() } else { show() }
 
         background.start()
-        if prefs.bool(forKey: "autoDisplay") { session.toggleDisplay() }
+        if prefs.bool(forKey: "autoDisplay") { controller.toggleDisplay() }
         guard !interrupted else { return }
         if prefs.bool(forKey: "auto") {
-            session.startLid()
+            controller.startLid()
         } else if AccessPolicy.current == .atLaunch {
-            session.prepareAccess()
+            controller.lid.prepareAccess()
         }
     }
 
@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.level = UserDefaults.standard.bool(forKey: "top") ? .floating : .normal
         window.contentView = NSHostingView(
             rootView: MainView(
-                session: session, refreshInterface: { [weak self] in self?.applySettings() }))
+                controller: controller, refreshInterface: { [weak self] in self?.applySettings() }))
         window.center()
         self.window = window
         return window
@@ -68,15 +68,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             lastLanguage = russian
             configureMainMenu()
         }
-        session.refreshBattery()
-        session.tick()
+        controller.refreshBattery()
+        controller.tick()
         refreshInterface()
         background.configure()
     }
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let window else { return }
         let visible = window.occlusionState.contains(.visible)
-        if session.visible != visible { session.visible = visible }
+        if controller.visible != visible { controller.visible = visible }
     }
 
     // MARK: - Меню приложения
@@ -109,6 +109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func observeSystemEvents() {
         NotificationCenter.default.addObserver(
+            self, selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(
             self, selector: #selector(thermalChanged(_:)),
             name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
         let center = NSWorkspace.shared.notificationCenter
@@ -120,24 +123,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    @objc private func screensChanged(_ notification: Notification) {
+        if controller.lid.phase == .running { controller.tick() }
+    }
+
     @objc func thermalChanged(_ notification: Notification) {
-        DispatchQueue.main.async { self.session.tick() }
+        DispatchQueue.main.async { self.controller.tick() }
     }
     @objc func workspaceEvent(_ notification: Notification) {
         let name = notification.name
         DispatchQueue.main.async {
-            self.session.observeLid(LidMonitor.closed())
+            self.controller.observeLid(LidMonitor.closed())
             switch name {
             case NSWorkspace.willSleepNotification:
-                self.session.journal.record(tr("Mac going to sleep.", "Mac переходит в сон."), .sleep)
+                self.controller.journal.record(tr("Mac going to sleep.", "Mac переходит в сон."), .sleep)
             case NSWorkspace.didWakeNotification:
-                self.session.journal.record(tr("Mac woke up.", "Mac вышел из сна."), .sleep)
-                self.session.refreshBattery()
-                self.session.tick()
+                self.controller.journal.record(tr("Mac woke up.", "Mac вышел из сна."), .sleep)
+                self.controller.refreshBattery()
+                self.controller.tick()
             case NSWorkspace.screensDidSleepNotification:
-                self.session.journal.record(tr("Display turned off.", "Дисплей погас."), .screen)
+                self.controller.journal.record(tr("Display turned off.", "Дисплей погас."), .screen)
             case NSWorkspace.screensDidWakeNotification:
-                self.session.journal.record(tr("Display turned on.", "Дисплей включился."), .screen)
+                self.controller.journal.record(tr("Display turned on.", "Дисплей включился."), .screen)
             default: break
             }
         }
@@ -149,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let window = prepareWindow()
         if NSApp.isHidden { NSApp.unhide(nil) }
         if window.isMiniaturized { window.deminiaturize(nil) }
-        session.visible = true
+        controller.visible = true
         window.makeKeyAndOrderFront(nil)
         updateAppIcons()
         NSApp.activate(ignoringOtherApps: true)
@@ -160,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidDeminiaturize(_ notification: Notification) { updateAppIcons() }
 
     func applicationWillTerminate(_ notification: Notification) {
-        session.journal.record(tr("Quitting \(AppIdentity.name).", "Выход из \(AppIdentity.name)."), .app)
+        controller.journal.record(tr("Quitting \(AppIdentity.name).", "Выход из \(AppIdentity.name)."), .app)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -174,23 +181,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.terminate(nil)
             return false
         }
-        session.visible = false
+        controller.visible = false
         sender.orderOut(nil)
         updateAppIcons()
         return false
     }
     // При выходе через ⌘Q дожидаемся восстановления сна активного сеанса.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        session.endDisplay()
-        if session.phase == .idle {
-            session.revokeAccess()
+        controller.display.stop()
+        if controller.lid.phase == .idle {
+            controller.lid.revokeAccess()
             return .terminateNow
         }
-        if session.phase == .waiting {
-            session.revokeAccess()
+        if controller.lid.phase == .waiting {
+            controller.lid.revokeAccess()
             return .terminateNow
         }
-        session.onIdle = {
+        controller.lid.onIdle = {
             if sleepDisabled() != false {
                 let alert = NSAlert()
                 alert.messageText = tr("Check sleep settings", "Проверьте настройки сна")
@@ -203,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             sender.reply(toApplicationShouldTerminate: true)
         }
-        session.revokeAccess()
+        controller.lid.revokeAccess()
         return .terminateLater
     }
 }

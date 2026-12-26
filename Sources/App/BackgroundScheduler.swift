@@ -4,8 +4,8 @@ import UserNotifications
 
 /// Таймеры создаются только для выбранных задач. Изменение срока сеанса
 /// не должно начинать заново отсчёт интервала фоновых измерений.
-final class Background {
-    let session: Session
+final class BackgroundScheduler {
+    let controller: SleepModeController
     private var powerSource: CFRunLoopSource?
     private var port: IONotificationPortRef?
     private var notifier: io_object_t = 0
@@ -13,16 +13,14 @@ final class Background {
     private var check: Timer?
     private var measurements: Timer?
     private var history: Timer?
-    private var plan: WorkPlan?
-    private var configuredLimits = [String: Double]()
-    private var thresholds = Thresholds()
+    private var plan: BackgroundSchedule?
     private var previous: [String: Double] = [:]
     private let sensorQueue = DispatchQueue(label: "net.andaril.keepawake.sensors", qos: .utility)
     private var temperature: Temperature?
     private var scanning = false
     private var samplePending = false
     private let prefs = UserDefaults.standard
-    init(_ session: Session) { self.session = session }
+    init(_ controller: SleepModeController) { self.controller = controller }
 
     // MARK: - Уведомления macOS
 
@@ -31,9 +29,9 @@ final class Background {
         powerSource = IOPSNotificationCreateRunLoopSource(
             { pointer in
                 guard let pointer else { return }
-                let owner = Unmanaged<Background>.fromOpaque(pointer).takeUnretainedValue()
-                owner.session.refreshBattery()
-                owner.session.tick()
+                let owner = Unmanaged<BackgroundScheduler>.fromOpaque(pointer).takeUnretainedValue()
+                owner.controller.refreshBattery()
+                owner.controller.tick()
             }, context)?.takeRetainedValue()
         if let source = powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes) }
 
@@ -46,12 +44,12 @@ final class Background {
                 { pointer, _, type, _ in
                     // kIOPMMessageClamshellStateChange и kIOMessageServicePropertyChange.
                     guard let pointer, type == 0xe003_4100 || type == 0xe000_0130 else { return }
-                    let owner = Unmanaged<Background>.fromOpaque(pointer).takeUnretainedValue()
-                    owner.session.tick()
+                    let owner = Unmanaged<BackgroundScheduler>.fromOpaque(pointer).takeUnretainedValue()
+                    owner.controller.tick()
                 }, context, &notifier)
         }
         if root != 0 { IOObjectRelease(root) }
-        session.observeLid(LidMonitor.closed())
+        controller.observeLid(LidMonitor.closed())
         configure()
     }
     deinit {
@@ -62,7 +60,7 @@ final class Background {
     }
     // MARK: - Расписание
 
-    private func periodic(_ seconds: Int?, _ action: @escaping (Background) -> Void) -> Timer? {
+    private func periodic(_ seconds: Int?, _ action: @escaping (BackgroundScheduler) -> Void) -> Timer? {
         guard let seconds else { return nil }
         let timer = Timer(timeInterval: Double(seconds), repeats: true) { [weak self] _ in
             if let self { action(self) }
@@ -73,7 +71,7 @@ final class Background {
     }
 
     func configure() {
-        let next = WorkPlan(prefs, active: session.active)
+        let next = BackgroundSchedule(prefs, active: controller.active)
         let old = plan
         plan = next
         if next.historySeconds != old?.historySeconds {
@@ -85,7 +83,7 @@ final class Background {
         if next.saveTemperature != old?.saveTemperature || next.historySeconds != old?.historySeconds {
             previous = [:]
         }
-        if !session.journal.enabled { session.journal.close() }
+        if !controller.journal.enabled { controller.journal.close() }
         configureDeadline()
         configureFallback()
         // Срабатывание порога может завершить сеанс и повторно вызвать configure().
@@ -94,13 +92,13 @@ final class Background {
     }
 
     private func configureDeadline() {
-        if deadline?.fireDate != session.nextDeadline {
+        if deadline?.fireDate != controller.nextDeadline {
             deadline?.invalidate()
             deadline = nil
-            if let end = session.nextDeadline {
+            if let end = controller.nextDeadline {
                 let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
                     self?.deadline = nil
-                    self?.session.tick()
+                    self?.controller.tick()
                     self?.configure()
                 }
                 RunLoop.main.add(timer, forMode: .common)
@@ -113,17 +111,17 @@ final class Background {
     // После завершения сеанса резервный опрос больше не нужен.
     private func configureFallback() {
         let seconds: Int?
-        switch session.phase {
+        switch controller.lid.phase {
         case .waiting: seconds = powerSource == nil ? 5 : nil
         case .running: seconds = 3
         case .idle, .stopping:
-            seconds = session.active && (powerSource == nil || notifier == 0) ? 5 : nil
+            seconds = controller.active && (powerSource == nil || notifier == 0) ? 5 : nil
         }
         if check?.timeInterval != seconds.map({ Double($0) }) {
             check?.invalidate()
             check = periodic(seconds) { owner in
-                if owner.powerSource == nil { owner.session.refreshBattery() }
-                owner.session.tick()
+                if owner.powerSource == nil { owner.controller.refreshBattery() }
+                owner.controller.tick()
             }
         }
     }
@@ -140,20 +138,12 @@ final class Background {
             temperature = nil
             scanning = false
             samplePending = false
-            configuredLimits = [:]
-            thresholds = Thresholds()
-            session.readings = [:]
-            session.sensorWarning = ""
-            session.sensorBlock = false
+            controller.temperature.disableSensors()
             return
         }
 
         let limits = prefs.dictionary(forKey: "limits") as? [String: Double] ?? [:]
-        let limitsChanged = limits != configuredLimits
-        if limitsChanged {
-            configuredLimits = limits
-            thresholds = Thresholds()
-        }
+        let limitsChanged = controller.temperature.configure(limits)
         if temperature == nil {
             let reader = Temperature()
             temperature = reader
@@ -187,57 +177,35 @@ final class Background {
     }
 
     private func applyReadings(_ values: [String: Double]) {
-        if session.readings != values { session.readings = values }
-        let limits = configuredLimits
-        let wasBlocked = session.sensorBlock
-        let exceeded = thresholds.exceeded(
-            values, limits: limits, delay: prefs.number("delay", 15), now: Date())
-        session.sensorBlock = exceeded != nil
-        guard let key = exceeded, let temp = values[key] else {
-            let warning =
-                values.isEmpty || limits.keys.contains(where: { values[$0] == nil })
-                ? tr(
-                    "Some readings are unavailable. Check sensor limits.",
-                    "Не все показания доступны. Проверьте пороги датчиков.") : ""
-            if session.sensorWarning != warning { session.sensorWarning = warning }
-            return
-        }
-        let reason = "\(key) · \(String(format:"%.1f",temp)) °C · " + tr("Limit reached", "Достигнут порог")
-        if session.sensorWarning != reason { session.sensorWarning = reason }
-        if !wasBlocked {
-            session.journal.record(reason, .protection)
-            if prefs.bool(forKey: "notifyHeat") {
-                let content = UNMutableNotificationContent()
-                content.title = AppIdentity.name
-                content.body = reason
-                UNUserNotificationCenter.current().add(
-                    UNNotificationRequest(identifier: "sensor", content: content, trigger: nil))
-            }
-        }
-        let action = prefs.integer(forKey: "sensorAction")
-        if action == 0 { session.endDisplay(reason) }
-        if action != 2 { session.stopLid(reason) }
+        guard let reason = controller.applyReadings(values, delay: prefs.number("delay", 15)),
+            prefs.bool(forKey: "notifyHeat")
+        else { return }
+        let content = UNMutableNotificationContent()
+        content.title = AppIdentity.name
+        content.body = reason
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "sensor", content: content, trigger: nil))
     }
 
     // MARK: - Запись графиков
 
     func saveSample() {
-        guard let plan, session.journal.enabled else { return }
+        guard let plan, controller.journal.enabled else { return }
         // Если таймеры совпали, записываем заряд и свежую температуру одной строкой.
         if plan.saveTemperature && scanning {
             samplePending = true
             return
         }
         var sample = [String: Double]()
-        if plan.saveBattery, let percent = session.percent { sample["%"] = Double(percent) }
+        if plan.saveBattery, let percent = controller.percent { sample["%"] = Double(percent) }
         if plan.saveTemperature {
             let delta = Double(prefs.integer(forKey: "delta"))
-            for (key, value) in session.readings {
+            for (key, value) in controller.temperature.readings {
                 if let last = previous[key], abs(value - last) < delta { continue }
                 sample[key] = value
                 previous[key] = value
             }
         }
-        session.journal.sample(sample)
+        controller.journal.sample(sample)
     }
 }

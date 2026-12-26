@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Keep external displays on** prevents idle display sleep during a closed-lid session with an external monitor connected.
+
 ## v8
 
 ### Fixed
@@ -36,6 +40,10 @@
 <a id="ru"></a>
 
 ## Ещё не выпущено
+
+### Добавлено
+
+- Настройка «Не гасить внешние мониторы» позволяет оставить экраны включёнными при простое во время работы с закрытой крышкой.
 
 ## v8 (RU)
 

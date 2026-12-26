@@ -1,7 +1,7 @@
 import CoreGraphics
 import IOKit
 
-/// Одна команда отключения экрана на каждое закрытие крышки.
+/// После отключения внешнего монитора встроенный экран может снова загореться.
 /// Неизвестное состояние датчика не сбрасывает признак уже отправленной команды.
 struct LidMonitor {
     private var handled = false
@@ -15,17 +15,30 @@ struct LidMonitor {
     }
 
     // displaysleepnow гасит все дисплеи, поэтому при внешнем мониторе пропускаем команду.
-    static func onlyInternalAwake() -> Bool {
+    enum Screens { case builtInAwake, external, other }
+    enum Action { case system, sleep, keepAwake }
+
+    static func screens() -> Screens {
         var ids = [CGDirectDisplayID](repeating: 0, count: 2)
         var count: UInt32 = 0
-        guard CGGetOnlineDisplayList(2, &ids, &count) == .success, count == 1 else { return false }
-        return CGDisplayIsBuiltin(ids[0]) != 0 && CGDisplayIsAsleep(ids[0]) == 0
+        guard CGGetOnlineDisplayList(2, &ids, &count) == .success, count > 0 else { return .other }
+        if ids.prefix(Int(count)).contains(where: { CGDisplayIsBuiltin($0) == 0 }) { return .external }
+        return count == 1 && CGDisplayIsAsleep(ids[0]) == 0 ? .builtInAwake : .other
     }
 
-    mutating func shouldSleep(closed: Bool?, internalOnly: @autoclosure () -> Bool) -> Bool {
+    mutating func action(
+        closed: Bool?, dimBuiltIn: Bool, keepExternal: Bool, screens: @autoclosure () -> Screens
+    ) -> Action {
         if closed == false { handled = false }
-        guard closed == true, !handled, internalOnly() else { return false }
-        handled = true
-        return true
+        guard closed == true, dimBuiltIn || keepExternal else { return .system }
+        switch screens() {
+        case .external:
+            handled = false
+            return keepExternal ? .keepAwake : .system
+        case .builtInAwake where dimBuiltIn && !handled:
+            handled = true
+            return .sleep
+        default: return .system
+        }
     }
 }

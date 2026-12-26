@@ -4,7 +4,7 @@ let lavender = Color(red: 0.43, green: 0.39, blue: 0.86)
 
 /// Оболочка приложения отвечает за навигацию. Модели экранов живут только в открытом разделе.
 struct MainView: View {
-    @ObservedObject var session: Session
+    @ObservedObject var controller: SleepModeController
     let refreshInterface: () -> Void
     @AppStorage("language") var language = "auto"
     @AppStorage("theme") var theme = "auto"
@@ -23,9 +23,9 @@ struct MainView: View {
                                     .leading, 10
                                 ).padding(.top, 9)
                             }
-                            let selected = page == session.page
+                            let selected = page == controller.page
                             Button {
-                                session.page = page
+                                controller.page = page
                             } label: {
                                 HStack(spacing: 11) {
                                     Image(systemName: page.symbol).frame(width: 20).font(
@@ -44,8 +44,8 @@ struct MainView: View {
                     }
                 }
                 HStack {
-                    Image(systemName: session.plugged ? "bolt.fill" : "battery.50percent")
-                    Text(session.percent.map { "\($0)%" } ?? "—")
+                    Image(systemName: controller.plugged ? "bolt.fill" : "battery.50percent")
+                    Text(controller.percent.map { "\($0)%" } ?? "—")
                     Spacer()
                     Text(AppIdentity.version)
                 }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
@@ -53,18 +53,19 @@ struct MainView: View {
                 .background(.ultraThinMaterial)
             Divider()
             VStack(alignment: .leading, spacing: 0) {
-                Text(session.page.title).font(.system(size: 24, weight: .bold, design: .rounded)).padding(
+                Text(controller.page.title).font(.system(size: 24, weight: .bold, design: .rounded)).padding(
                     .horizontal, 24
                 ).padding(.top, 28).padding(.bottom, 10)
-                switch session.page {
-                case .status: StatusView(session: session)
+                switch controller.page {
+                case .status: StatusView(controller: controller)
                 case .settings, .modes, .temperature, .logging:
-                    SettingsView(session: session, refreshInterface: refreshInterface).id(session.page)
-                case .recovery: RecoveryView(session: session)
+                    SettingsView(controller: controller, refreshInterface: refreshInterface).id(
+                        controller.page)
+                case .recovery: RecoveryView(controller: controller)
                 case .guide: GuideView()
-                case .history: if session.visible { JournalView(journal: session.journal) }
+                case .history: if controller.visible { JournalView(journal: controller.journal) }
                 case .help, .blockers, .commands, .about:
-                    if session.visible { HelpView(page: session.page).id(session.page) }
+                    if controller.visible { HelpView(page: controller.page).id(controller.page) }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Color(nsColor: .windowBackgroundColor))

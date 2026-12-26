@@ -78,39 +78,3 @@ extension UserDefaults {
     func flag(_ key: String, default value: Bool = false) -> Bool { object(forKey: key) as? Bool ?? value }
     func number(_ key: String, _ fallback: Int) -> Int { object(forKey: key) as? Int ?? fallback }
 }
-
-// Измерения и запись независимы. История температуры требует включённого датчика.
-struct WorkPlan: Equatable {
-    let sensorSeconds: Int?
-    let historySeconds: Int?
-    let saveTemperature: Bool
-    let saveBattery: Bool
-    init(_ prefs: UserDefaults, active: Bool) {
-        let sensors = prefs.bool(forKey: "sensors")
-        let log =
-            prefs.flag("logEnabled", default: true) && (active || !prefs.flag("activeHistory", default: true))
-        saveTemperature = log && sensors && prefs.bool(forKey: "temperatureGraph")
-        saveBattery = log && prefs.bool(forKey: "batteryGraph")
-        sensorSeconds = sensors ? max(5, prefs.number("sensorSeconds", 30)) : nil
-        historySeconds = saveTemperature || saveBattery ? max(60, prefs.number("historySeconds", 300)) : nil
-    }
-}
-
-struct Thresholds {
-    private var since = [String: Date]()
-    mutating func exceeded(_ readings: [String: Double], limits: [String: Double], delay: Int, now: Date)
-        -> String?
-    {
-        since = since.filter { key, _ in readings[key] != nil && limits[key] != nil }
-        for key in limits.keys.sorted() {
-            guard let value = readings[key], let limit = limits[key], value >= limit else {
-                since[key] = nil
-                continue
-            }
-            let start = since[key] ?? now
-            since[key] = start
-            if now.timeIntervalSince(start) >= Double(delay) { return key }
-        }
-        return nil
-    }
-}

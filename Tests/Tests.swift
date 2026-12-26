@@ -30,6 +30,7 @@ struct Tests {
         testProtection()
         testDisplay()
         testLidMonitor()
+        testSleepModeBehavior()
         try testRecoverySnapshot()
         try testSleepRestoration()
     }
@@ -53,25 +54,25 @@ struct Tests {
             precondition(Set(Page.allCases.map(\.title)).count == Page.allCases.count)
             precondition(Page.allCases.compactMap(\.groupTitle).count == 2)
         }
-        let idle = WorkPlan(prefs, active: false)
+        let idle = BackgroundSchedule(prefs, active: false)
         precondition(idle.sensorSeconds == nil && idle.historySeconds == nil)
         prefs.set(true, forKey: "temperatureGraph")
-        precondition(WorkPlan(prefs, active: true).historySeconds == nil)
+        precondition(BackgroundSchedule(prefs, active: true).historySeconds == nil)
         prefs.set(true, forKey: "sensors")
-        precondition(WorkPlan(prefs, active: false).historySeconds == nil)
-        let active = WorkPlan(prefs, active: true)
+        precondition(BackgroundSchedule(prefs, active: false).historySeconds == nil)
+        let active = BackgroundSchedule(prefs, active: true)
         precondition(active.sensorSeconds == 30 && active.historySeconds == 300 && active.saveTemperature)
         prefs.set(0, forKey: "historySeconds")
-        precondition(WorkPlan(prefs, active: true).historySeconds == 60)
+        precondition(BackgroundSchedule(prefs, active: true).historySeconds == 60)
         prefs.set(false, forKey: "logEnabled")
-        let sensorsOnly = WorkPlan(prefs, active: true)
+        let sensorsOnly = BackgroundSchedule(prefs, active: true)
         precondition(sensorsOnly.sensorSeconds == 30 && sensorsOnly.historySeconds == nil)
         prefs.set(false, forKey: "sensors")
         prefs.set(true, forKey: "batteryGraph")
         prefs.set(true, forKey: "logEnabled")
-        let battery = WorkPlan(prefs, active: true)
+        let battery = BackgroundSchedule(prefs, active: true)
         precondition(battery.saveBattery && !battery.saveTemperature && battery.sensorSeconds == nil)
-        var limits = Thresholds()
+        var limits = TemperatureThresholds()
         let now = Date()
         func check(_ seconds: Double, _ reading: Double?) -> String? {
             limits.exceeded(
@@ -140,40 +141,40 @@ struct Tests {
         precondition(Journal(store: storage).entries.first?.text == "Проверка")
         journal.clear()
         precondition(Journal(store: storage).entries.isEmpty)
-        let session = Session(journal: Journal(store: nil))
-        for i in 0...200 { session.journal.record(String(i)) }
-        precondition(session.journal.entries.count == 200 && session.journal.entries.last?.text == "1")
-        session.journal.clear()
-        session.observeLid(true)
-        session.observeLid(true)
-        session.observeLid(nil)
-        session.observeLid(false)
-        precondition(session.journal.entries.count == 2)
+        let controller = SleepModeController(journal: Journal(store: nil))
+        for i in 0...200 { controller.journal.record(String(i)) }
+        precondition(controller.journal.entries.count == 200 && controller.journal.entries.last?.text == "1")
+        controller.journal.clear()
+        controller.observeLid(true)
+        controller.observeLid(true)
+        controller.observeLid(nil)
+        controller.observeLid(false)
+        precondition(controller.journal.entries.count == 2)
     }
 
     static func testProtection() {
-        precondition(Session.restriction(thermal: .nominal, plugged: false, onlyAC: false) == nil)
-        precondition(Session.restriction(thermal: .fair, plugged: true, onlyAC: true) == nil)
-        precondition(Session.restriction(thermal: .serious, plugged: true, onlyAC: false) != nil)
-        precondition(Session.restriction(thermal: .critical, plugged: true, onlyAC: true) != nil)
-        precondition(Session.restriction(thermal: .nominal, plugged: false, onlyAC: true) != nil)
+        precondition(PowerRestrictions.restriction(thermal: .nominal, plugged: false, onlyAC: false) == nil)
+        precondition(PowerRestrictions.restriction(thermal: .fair, plugged: true, onlyAC: true) == nil)
+        precondition(PowerRestrictions.restriction(thermal: .serious, plugged: true, onlyAC: false) != nil)
+        precondition(PowerRestrictions.restriction(thermal: .critical, plugged: true, onlyAC: true) != nil)
+        precondition(PowerRestrictions.restriction(thermal: .nominal, plugged: false, onlyAC: true) != nil)
         for heat in [ProcessInfo.ThermalState.nominal, .serious, .critical] {
-            let test = Session(journal: Journal(store: nil))
+            let test = SleepModeController(journal: Journal(store: nil))
             test.toggleDisplay()
-            test.phase = heat == .critical ? .waiting : .running
+            test.lid.phase = heat == .critical ? .waiting : .running
             test.plugged = heat != .nominal
             let cause = test.checkProtection(thermal: heat, onlyAC: heat == .nominal)
-            precondition(cause != nil && test.display == nil && test.phase == .stopping)
-            precondition(test.message == cause && test.displayMessage == cause)
+            precondition(cause != nil && test.display.current == nil && test.lid.phase == .stopping)
+            precondition(test.lid.message == cause && test.display.message == cause)
             test.plugged = true
             test.checkProtection(thermal: .nominal, onlyAC: true)
-            precondition(test.display == nil && test.phase == .stopping)
+            precondition(test.display.current == nil && test.lid.phase == .stopping)
         }
         print("Проверены журнал, нагрев и отключение питания")
     }
 
     static func testDisplay() {
-        let session = Session(journal: Journal(store: nil))
+        let controller = SleepModeController(journal: Journal(store: nil))
         let now = Date()
         precondition(!DisplaySession(minutes: 0).expired(at: .distantFuture))
         let timed = DisplaySession(minutes: 5, now: now)
@@ -185,33 +186,48 @@ struct Tests {
         precondition(!DisplaySession.lowBattery(1, plugged: false, threshold: 0))
         let before = sleepDisabled()
         UserDefaults.standard.register(defaults: ["displayThreshold": 15])
-        session.toggleDisplay()
-        if !session.displayLow {
-            precondition(session.display != nil && session.phase == .idle)
+        controller.toggleDisplay()
+        if !controller.displayLow {
+            precondition(controller.display.current != nil && controller.lid.phase == .idle)
             precondition(sleepDisabled() == before)
-            session.plugged = false
-            session.percent = 15
-            session.tick()
-            precondition(session.display == nil)
-            session.toggleDisplay()
-            session.toggleDisplay()
-            precondition(session.display == nil && session.phase == .idle)
+            controller.plugged = false
+            controller.percent = 15
+            controller.tick()
+            precondition(controller.display.current == nil)
+            controller.toggleDisplay()
+            controller.toggleDisplay()
+            precondition(controller.display.current == nil && controller.lid.phase == .idle)
         }
         print("Проверены таймер дисплея, порог заряда и независимость режимов")
     }
 
     static func testLidMonitor() {
-        print(
-            "Крышка закрыта", LidMonitor.closed() as Any, "Активен только встроенный экран",
-            LidMonitor.onlyInternalAwake())
         var lid = LidMonitor()
-        precondition(!lid.shouldSleep(closed: false, internalOnly: true))
-        precondition(!lid.shouldSleep(closed: true, internalOnly: false))
-        precondition(lid.shouldSleep(closed: true, internalOnly: true))
-        precondition(!lid.shouldSleep(closed: nil, internalOnly: true))
-        precondition(!lid.shouldSleep(closed: true, internalOnly: true))
-        precondition(!lid.shouldSleep(closed: false, internalOnly: true))
-        precondition(lid.shouldSleep(closed: true, internalOnly: true))
+        func action(
+            _ closed: Bool?, _ screens: LidMonitor.Screens, dim: Bool = true, keep: Bool = false
+        ) -> LidMonitor.Action {
+            lid.action(closed: closed, dimBuiltIn: dim, keepExternal: keep, screens: screens)
+        }
+        precondition(action(false, .builtInAwake) == .system)
+        precondition(action(true, .external) == .system)
+        precondition(action(true, .builtInAwake) == .sleep)
+        precondition(action(nil, .builtInAwake) == .system)
+        precondition(action(true, .builtInAwake) == .system)
+        precondition(action(false, .builtInAwake) == .system)
+        precondition(action(true, .builtInAwake) == .sleep)
+
+        // Подключение и отключение монитора без открытия крышки.
+        precondition(action(true, .external, keep: true) == .keepAwake)
+        precondition(action(true, .external, dim: false, keep: true) == .keepAwake)
+        precondition(action(true, .external, keep: false) == .system)
+        precondition(action(true, .external, keep: true) == .keepAwake)
+        precondition(action(true, .builtInAwake, keep: true) == .sleep)
+        precondition(action(true, .builtInAwake, keep: true) == .system)
+        precondition(action(false, .external, keep: true) == .system)
+        precondition(action(true, .builtInAwake, dim: false, keep: true) == .system)
+        precondition(action(true, .other, keep: true) == .system)
+        precondition(action(nil, .external, keep: true) == .system)
+        print("Проверены настройки экранов и смена мониторов при закрытой крышке")
     }
 
 }

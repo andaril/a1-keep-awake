@@ -9,15 +9,31 @@ final class PreferencesViewModel: ObservableObject {
 }
 
 struct SettingsView: View {
-    @ObservedObject var session: Session
+    @ObservedObject var controller: SleepModeController
     let refreshInterface: () -> Void
     @StateObject private var model = PreferencesViewModel()
     private let prefs = UserDefaults.standard
 
+    var body: some View {
+        VStack {
+            if !model.note.isEmpty { note(model.note) }
+            Form {
+                switch controller.page {
+                case .settings: general
+                case .modes: modes
+                case .temperature: temperature
+                default: logging
+                }
+            }.formStyle(.grouped).toggleStyle(.switch)
+        }
+    }
+
+    // MARK: - Общие элементы и применение настроек
+
     private func set(_ value: Any, _ key: String) {
         prefs.set(value, forKey: key)
         model.objectWillChange.send()
-        if ["logDays", "logMB"].contains(key), session.journal.enabled { session.journal.prune() }
+        if ["logDays", "logMB"].contains(key), controller.journal.enabled { controller.journal.prune() }
         if key == "notifyHeat", prefs.bool(forKey: key) {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
                 if !granted {
@@ -58,20 +74,10 @@ struct SettingsView: View {
     func note(_ text: String) -> some View {
         Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
-    var body: some View {
-        VStack {
-            if !model.note.isEmpty { note(model.note) }
-            Form {
-                switch session.page {
-                case .settings: general
-                case .modes: modes
-                case .temperature: temperature
-                default: logging
-                }
-            }.formStyle(.grouped).toggleStyle(.switch)
-        }
-    }
-    @ViewBuilder var general: some View {
+
+    // MARK: - Общие настройки и строка меню
+
+    @ViewBuilder private var general: some View {
         Section {
             stringChoice(
                 "language", tr("Language", "Язык"),
@@ -132,7 +138,7 @@ struct SettingsView: View {
         }
         Section {
             Button(tr("Restore app defaults…", "Восстановить настройки приложения…")) { model.reset = true }
-                .disabled(session.active || session.phase != .idle)
+                .disabled(controller.active || controller.lid.phase != .idle)
                 .confirmationDialog(
                     tr(
                         "Reset preferences? Your history and login item will be preserved.",
@@ -140,25 +146,29 @@ struct SettingsView: View {
                     isPresented: $model.reset
                 ) {
                     Button(tr("Reset", "Сбросить"), role: .destructive) {
-                        session.revokeAccess()
+                        controller.lid.revokeAccess()
                         for key in [
                             "accessPolicy",
                             "language", "theme", "hiddenStart", "top", "quitClose", "showMenu", "dock",
                             "clickWindow", "cupAction", "onlyAC", "autoDisplay", "displayMinutes",
                             "displayThreshold",
                             "displayAC", "duration", "auto", "protect", "lidAC", "lidThreshold", "dimLid",
-                            "stopOnOpen", "systemProtection", "sensors", "sensorSeconds", "sensorAction",
+                            "keepExternal", "stopOnOpen", "systemProtection", "sensors", "sensorSeconds",
+                            "sensorAction",
                             "delay", "limits", "notifyHeat", "logEnabled", "logMB", "logDays",
                             "historySeconds", "temperatureGraph", "batteryGraph", "activeHistory", "delta",
                         ] + EventKind.allCases.map(\.key) { prefs.removeObject(forKey: key) }
-                        session.minutes = 120
+                        controller.lid.minutes = 120
                         refreshInterface()
                         model.objectWillChange.send()
                     }
                 }
         }
     }
-    @ViewBuilder var modes: some View {
+
+    // MARK: - Режимы и авторизация
+
+    @ViewBuilder private var modes: some View {
         Section(tr("Both modes", "Оба режима")) {
             flag("onlyAC", tr("AC power only", "Только от сети"))
             note(
@@ -178,9 +188,9 @@ struct SettingsView: View {
         }
         Section(tr("Run with lid closed", "Работа с закрытой крышкой")) {
             flag("auto", tr("Request at launch", "Запрашивать при запуске"))
-            Picker(tr("Duration", "Длительность"), selection: $session.minutes) {
-                ForEach([30, 60, 120, 240, 480, 0], id: \.self) { Text(durationLabel($0)).tag($0) }
-            }.disabled(session.phase != .idle).onChange(of: session.minutes) { _, m in set(m, "duration") }
+            LidDurationPicker(lid: controller.lid).onChange(of: controller.lid.minutes) { _, m in
+                set(m, "duration")
+            }
             flag("lidAC", tr("AC power only", "Только от сети")).disabled(prefs.bool(forKey: "onlyAC"))
             flag("protect", tr("Stop on low battery", "Останавливать при низком заряде"), true)
             if prefs.flag("protect", default: true) {
@@ -191,6 +201,12 @@ struct SettingsView: View {
             flag(
                 "dimLid", tr("Turn off built-in display when alone", "Гасить экран без внешнего монитора"),
                 true)
+            flag("keepExternal", tr("Keep external displays on", "Не гасить внешние мониторы"))
+            Text(
+                tr(
+                    "Prevents idle display sleep while the lid is closed and an external display is connected.",
+                    "Пока крышка закрыта и подключён внешний монитор, активные экраны не гаснут при простое.")
+            ).font(.caption).foregroundStyle(.secondary)
             flag("stopOnOpen", tr("End session when lid opens", "Завершать при открытии крышки"))
         }
         Section(tr("Closed-lid authorization", "Авторизация для режима крышки")) {
@@ -199,12 +215,12 @@ struct SettingsView: View {
                 selection: Binding(
                     get: { AccessPolicy.current },
                     set: { policy in
-                        session.revokeAccess()
+                        controller.lid.revokeAccess()
                         set(policy.rawValue, "accessPolicy")
                     })
             ) {
                 ForEach(AccessPolicy.allCases, id: \.rawValue) { policy in Text(policy.title).tag(policy) }
-            }.disabled(session.phase != .idle || session.preparingAccess)
+            }.disabled(controller.lid.phase != .idle || controller.lid.preparingAccess)
             if AccessPolicy.current == .atLaunch {
                 Text(
                     tr(
@@ -214,8 +230,8 @@ struct SettingsView: View {
                 ).foregroundStyle(.secondary)
             }
             LabeledContent(tr("Access", "Доступ"), value: accessLabel)
-            if session.accessGranted {
-                Button(tr("Revoke access", "Отозвать доступ")) { session.revokeAccess() }
+            if controller.lid.accessGranted {
+                Button(tr("Revoke access", "Отозвать доступ")) { controller.lid.revokeAccess() }
             }
             note(
                 tr(
@@ -226,22 +242,25 @@ struct SettingsView: View {
     }
 
     private var accessLabel: String {
-        if session.phase == .stopping { return tr("Restoring sleep", "Восстановление сна") }
-        if session.phase == .waiting || session.preparingAccess {
+        if controller.lid.phase == .stopping { return tr("Restoring sleep", "Восстановление сна") }
+        if controller.lid.phase == .waiting || controller.lid.preparingAccess {
             return tr("Waiting for authorization", "Ожидание подтверждения")
         }
-        if session.accessGranted {
-            if let end = session.accessUntil {
+        if controller.lid.accessGranted {
+            if let end = controller.lid.accessUntil {
                 return tr("Until ", "До ") + end.formatted(date: .omitted, time: .standard)
             }
             return AccessPolicy.untilQuit.title
         }
-        return session.phase == .running
+        return controller.lid.phase == .running
             ? tr("Current session only", "Только текущий сеанс") : tr("Not granted", "Не предоставлен")
     }
-    @ViewBuilder var temperature: some View {
+
+    // MARK: - Защита от перегрева
+
+    @ViewBuilder private var temperature: some View {
         Section(tr("System assessment", "Системная оценка")) {
-            LabeledContent("macOS", value: thermalName(session.thermalState))
+            LabeledContent("macOS", value: thermalName(controller.temperature.thermalState))
             flag(
                 "systemProtection",
                 tr("Stop both modes on high thermal load", "Завершать оба режима при сильном нагреве"), true)
@@ -279,17 +298,15 @@ struct SettingsView: View {
                     tr(
                         "If a sensor misses a reading, the countdown starts over.",
                         "Если датчик не передаст температуру, отсчёт начнётся заново."))
-                choice("sensorAction", tr("When a limit is reached", "При достижении порога"), [0, 1, 2], 0) {
-                    [
-                        tr("Stop both", "Завершить оба режима"),
-                        tr("Stop closed-lid mode", "Завершить режим крышки"), tr("Warn only", "Предупредить"),
-                    ][$0]
-                }
+                choice(
+                    "sensorAction", tr("When a limit is reached", "При достижении порога"),
+                    SensorAction.allCases.map(\.rawValue), SensorAction.stopBoth.rawValue
+                ) { SensorAction(rawValue: $0)?.title ?? SensorAction.stopLid.title }
                 flag("notifyHeat", tr("Notify on sensor limit", "Уведомлять о превышении порога"))
                 Button(tr("Scan now", "Проверить сейчас")) {
                     (NSApp.delegate as? AppDelegate)?.background.readSensors()
                 }
-                if !session.sensorWarning.isEmpty { note(session.sensorWarning) }
+                if !controller.temperature.warning.isEmpty { note(controller.temperature.warning) }
             } else {
                 note(
                     tr(
@@ -301,11 +318,14 @@ struct SettingsView: View {
         if prefs.bool(forKey: "sensors") {
             Section(tr("Sensor limits · °C", "Пороги датчиков · °C")) {
                 let limits = prefs.dictionary(forKey: "limits") as? [String: Double] ?? [:]
-                ForEach(Set(session.readings.keys).union(limits.keys).sorted(), id: \.self) { key in
+                ForEach(Set(controller.temperature.readings.keys).union(limits.keys).sorted(), id: \.self) {
+                    key in
                     HStack {
                         Text(key)
-                        Text(session.readings[key].map { String(format: "%.1f °C", $0) } ?? "—")
-                            .foregroundStyle(.secondary)
+                        Text(
+                            controller.temperature.readings[key].map { String(format: "%.1f °C", $0) } ?? "—"
+                        )
+                        .foregroundStyle(.secondary)
                         Spacer()
                         Picker(
                             "",
@@ -325,7 +345,10 @@ struct SettingsView: View {
             }
         }
     }
-    @ViewBuilder var logging: some View {
+
+    // MARK: - Журнал и хранение данных
+
+    @ViewBuilder private var logging: some View {
         let on = prefs.flag("logEnabled", default: true)
         Section(tr("Event log", "Журнал событий")) {
             JournalPrivacyNote()
@@ -355,7 +378,7 @@ struct SettingsView: View {
             }.disabled(!on)
             flag("activeHistory", tr("Record only during sessions", "Запись только во время сеансов"), true)
                 .disabled(!on)
-            let plan = WorkPlan(prefs, active: true)
+            let plan = BackgroundSchedule(prefs, active: true)
             let writes = plan.historySeconds.map { 3600 / $0 } ?? 0
             note(
                 tr(

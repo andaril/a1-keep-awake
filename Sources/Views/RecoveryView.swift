@@ -5,11 +5,11 @@ private final class RecoveryDialog: ObservableObject {
 }
 
 struct RecoveryView: View {
-    @ObservedObject var session: Session
+    @ObservedObject var controller: SleepModeController
     @StateObject private var dialog = RecoveryDialog()
 
     @Environment(\.locale) private var locale
-    private var recovery: SleepRecovery { session.recovery }
+    private var recovery: SleepRecovery { controller.lid.recovery }
     private func lock(_ disabled: Bool?) -> String {
         guard let disabled else { return tr("Unknown", "Неизвестно") }
         return disabled ? tr("On", "Включён") : tr("Off", "Выключен")
@@ -28,14 +28,15 @@ struct RecoveryView: View {
                             Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale)))
                 }
                 LabeledContent(
-                    tr("Now", "Сейчас"), value: session.canCheckRecovery ? lock(recovery.current) : "—")
-                Button(tr("Check again", "Проверить снова")) { session.inspectRecovery() }
-                    .disabled(!session.canCheckRecovery)
+                    tr("Now", "Сейчас"), value: controller.lid.canCheckRecovery ? lock(recovery.current) : "—"
+                )
+                Button(tr("Check again", "Проверить снова")) { controller.lid.inspectRecovery() }
+                    .disabled(!controller.lid.canCheckRecovery)
             }
             Section(tr("After an interruption", "После сбоя")) {
-                if session.recovering {
+                if controller.lid.recovering {
                     ProgressView(tr("Restoring sleep…", "Восстановление сна…"))
-                } else if !session.canCheckRecovery {
+                } else if !controller.lid.canCheckRecovery {
                     Text(
                         tr(
                             "End closed-lid mode and wait for authorization to finish.",
@@ -77,7 +78,7 @@ struct RecoveryView: View {
                             tr("Allow sleep on this Mac?", "Разрешить сон на этом Mac?"),
                             isPresented: $dialog.confirm
                         ) {
-                            Button(tr("Allow sleep", "Разрешить сон")) { session.restoreSleep() }
+                            Button(tr("Allow sleep", "Разрешить сон")) { controller.lid.restoreSleep() }
                             Button(tr("Cancel", "Отмена"), role: .cancel) {}
                         } message: {
                             Text(
@@ -86,9 +87,9 @@ struct RecoveryView: View {
                                     "Запрет сна будет снят для сети и аккумулятора. Убедитесь, что он не нужен другим программам. Mac может уснуть."
                                 ))
                         }
-                    if session.recoveryFallback {
+                    if controller.lid.recoveryFallback {
                         Button(tr("Authorize with macOS…", "Войти через системное окно…")) {
-                            session.restoreSleep(password: true)
+                            controller.lid.restoreSleep(password: true)
                         }
                     }
                 } else {
@@ -97,7 +98,7 @@ struct RecoveryView: View {
                             "Sleep was already disabled at the first check. This app will leave that restriction alone.",
                             "При первой проверке сон уже был запрещён. Приложение сохранит этот запрет."))
                 }
-                if !session.recoveryMessage.isEmpty { Text(session.recoveryMessage) }
+                if !controller.lid.recoveryMessage.isEmpty { Text(controller.lid.recoveryMessage) }
             }
             Section {
                 Text(
@@ -108,7 +109,9 @@ struct RecoveryView: View {
                 ).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
-            .onAppear { session.inspectRecovery() }
-            .onChange(of: session.phase) { _, phase in if phase == .idle { session.inspectRecovery() } }
+            .onAppear { controller.lid.inspectRecovery() }
+            .onChange(of: controller.lid.phase) { _, phase in
+                if phase == .idle { controller.lid.inspectRecovery() }
+            }
     }
 }

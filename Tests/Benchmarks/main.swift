@@ -51,8 +51,8 @@ let app = NSApplication.shared
 let prefs = UserDefaults.standard
 let temporary = URL.temporaryDirectory.appending(path: UUID().uuidString)
 let journal = Journal(file: temporary.appending(path: "bench.sqlite"))
-let delegate = AppDelegate(session: Session(journal: journal))
-let session = delegate.session
+let delegate = AppDelegate(controller: SleepModeController(journal: journal))
+let controller = delegate.controller
 let settings: [String: Any] = [
     "accessPolicy": 0, "auto": false, "autoDisplay": false, "hiddenStart": true,
     "logEnabled": true, "sensors": false, "sensorSeconds": 5, "batteryGraph": true, "temperatureGraph": true,
@@ -73,19 +73,19 @@ Task { @MainActor in
     precondition(app.delegate === delegate)
     set(["batteryGraph": false, "temperatureGraph": false])
     await measure("cold-hidden", 8)
-    session.toggleDisplay()
-    precondition(session.display != nil)
+    controller.toggleDisplay()
+    precondition(controller.display.current != nil)
     await measure("display-hidden", 8)
-    session.endDisplay()
+    controller.display.stop()
     set(["sensors": true, "batteryGraph": true, "temperatureGraph": true])
     await measure("sensors-5s", 11)
-    print("sensors", session.readings.count)
+    print("sensors", controller.temperature.readings.count)
     let sampleStart = ProcessInfo.processInfo.systemUptime
     for _ in 0..<120 { autoreleasepool { delegate.background.saveSample() } }
     let ms = Int((ProcessInfo.processInfo.systemUptime - sampleStart) * 1000)
     let count = journal.fetch(samplesOnly: true).count
     print("samples", count, "ms", ms, "database bytes", journal.size)
-    if !session.readings.isEmpty || session.percent != nil { precondition(count == 120) }
+    if !controller.temperature.readings.isEmpty || controller.percent != nil { precondition(count == 120) }
     set(["sensors": false, "logEnabled": false])
     await measure("modules-off", 6)
     set(["logEnabled": true, "batteryGraph": false, "temperatureGraph": false])
@@ -96,21 +96,21 @@ Task { @MainActor in
         window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
         window.orderBack(nil)
         await pause(0.2)
-        session.visible = true
+        controller.visible = true
         window.contentView?.layoutSubtreeIfNeeded()
         window.contentView?.displayIfNeeded()
     }
     await openPanel()
     await measure("status", 6)
-    session.toggleDisplay()
+    controller.toggleDisplay()
     await measure("status-clock", 6)
-    session.endDisplay()
-    session.page = .history
+    controller.display.stop()
+    controller.page = .history
     await measure("history", 5)
     for round in 1...3 {
         for _ in 0..<5 {
             for page in [Page.settings, .temperature, .status, .history] {
-                session.page = page
+                controller.page = page
                 await pause(0.12)
             }
             delegate.window?.performClose(nil)

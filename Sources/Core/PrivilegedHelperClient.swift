@@ -21,7 +21,7 @@ enum AccessPolicy: Int, CaseIterable {
 }
 
 /// Один процесс на срок авторизации. Закрытие соединения снимает запрет и завершает процесс.
-final class SleepGuard {
+final class PrivilegedHelperClient {
     enum Event {
         case prepared, started, stopped
         case exited(Int32)

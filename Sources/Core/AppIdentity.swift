@@ -11,7 +11,7 @@ enum AppIdentity {
         return "v\(value)"
     }
 
-    // До создания Session и Journal переносим только собственные настройки старой сборки.
+    // До создания SleepModeController и Journal переносим только собственные настройки старой сборки.
     // Метка не позволяет повторно импортировать уже очищенный журнал.
     static func migratePreferences(
         into defaults: UserDefaults = .standard, from legacyID: String = "local.a1.Awake"

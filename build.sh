@@ -24,7 +24,7 @@ mkdir -p .build/Awake.iconset "$app/Contents/MacOS" "$app/Contents/Resources"
 helper=".build/AwakeHelper"
 mkdir -p "$app/Contents/Helpers"
 swiftc -O -module-cache-path .build/build-cache -target arm64-apple-macos14.0 \
-    Sources/Core/GuardProtocol.swift Helper/*.swift -o "$helper"
+    Sources/Core/GuardProtocol.swift Sources/Helper/*.swift -o "$helper"
 codesign --force --sign - "$helper"
 digest=$(/usr/bin/openssl dgst -sha256 -r "$helper")
 printf 'enum HelperIdentity { static let sha256 = "%s" }\n' "${digest%% *}" > .build/HelperIdentity.swift
