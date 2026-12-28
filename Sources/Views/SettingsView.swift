@@ -25,6 +25,7 @@ struct SettingsView: View {
                 default: logging
                 }
             }.formStyle(.grouped).toggleStyle(.switch)
+                .scrollIndicatorsFlash(onAppear: true)
         }
     }
 

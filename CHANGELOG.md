@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- The window fits the available screen space. You can scroll to the automatic cleanup settings on the Recording page even on smaller displays.
+
 ## v10
 
 ### Fixed
@@ -48,6 +52,10 @@
 <a id="ru"></a>
 
 ## Ещё не выпущено
+
+### Исправлено
+
+- Окно помещается в рабочую область экрана. Даже на небольшом дисплее страницу «Запись данных» можно прокрутить до настроек автоочистки.
 
 ## v10 (RU)
 

@@ -43,24 +43,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // При скрытом старте меню и защита работают без окна и дерева SwiftUI.
     // Повторно используем то же окно. Скрытые графики и таймеры отключает MainView.
     func prepareWindow() -> NSWindow {
-        if let window { return window }
+        if let window {
+            fitWindowToScreen()
+            return window
+        }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 890, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = AppIdentity.name
-        window.minSize = NSSize(width: 750, height: 575)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.level = UserDefaults.standard.bool(forKey: "top") ? .floating : .normal
-        window.contentView = NSHostingView(
+        let content = NSHostingView(
             rootView: MainView(
                 controller: controller, refreshInterface: { [weak self] in self?.applySettings() }))
+        // Размер задаёт окно. Длинные формы прокручиваются внутри него.
+        content.sizingOptions = []
+        window.contentView = content
         window.center()
         self.window = window
+        fitWindowToScreen()
         return window
+    }
+
+    private func fitWindowToScreen() {
+        guard let screen = window?.screen ?? NSScreen.main else { return }
+        fitWindow(in: screen.visibleFrame)
+    }
+
+    func fitWindow(in area: NSRect) {
+        guard let window, !window.styleMask.contains(.fullScreen), !area.isEmpty else { return }
+        window.minSize = NSSize(width: min(750, area.width), height: min(575, area.height))
+        window.maxSize = area.size
+
+        var frame = window.frame
+        frame.size.width = min(max(frame.width, window.minSize.width), area.width)
+        frame.size.height = min(max(frame.height, window.minSize.height), area.height)
+        frame.origin.x = min(max(frame.minX, area.minX), area.maxX - frame.width)
+        frame.origin.y = min(max(frame.minY, area.minY), area.maxY - frame.height)
+        if frame != window.frame { window.setFrame(frame, display: true) }
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        guard let screen = window?.screen else { return }
+        fitWindow(in: screen.visibleFrame)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        fitWindowToScreen()
     }
 
     func applySettings() {
@@ -123,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func screensChanged(_ notification: Notification) {
+        fitWindowToScreen()
         if controller.lid.phase == .running { controller.tick() }
     }
 
