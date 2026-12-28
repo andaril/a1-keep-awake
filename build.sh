@@ -17,9 +17,14 @@ if [[ "$previous" != <0-2147483646> ]]; then
 fi
 version=$((previous + 1))
 
+if [[ ! -s Resources/Awake.icns ]]; then
+    print -u2 "Нет Resources/Awake.icns. Восстановите файл из Git или запустите zsh Tools/generate-icon.sh."
+    exit 1
+fi
+
 app="$(plutil -extract CFBundleName raw Info.plist).app"
 executable=$(plutil -extract CFBundleExecutable raw Info.plist)
-mkdir -p .build/Awake.iconset "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 helper=".build/AwakeHelper"
 mkdir -p "$app/Contents/Helpers"
@@ -29,12 +34,9 @@ codesign --force --sign - "$helper"
 digest=$(/usr/bin/openssl dgst -sha256 -r "$helper")
 printf 'enum HelperIdentity { static let sha256 = "%s" }\n' "${digest%% *}" > .build/HelperIdentity.swift
 
-# Приложение и генератор иконки собираются независимо.
 swiftc -O -module-cache-path .build/build-cache -target arm64-apple-macos14.0 \
     -D HAS_HELPER .build/HelperIdentity.swift Sources/{App,Views}/*.swift Sources/Core/**/*.swift -o ".build/$executable"
-swift -module-cache-path .build/build-cache Tools/Icon.swift
-iconutil -c icns .build/Awake.iconset -o "$app/Contents/Resources/Awake.icns"
-cp LICENSE "$app/Contents/Resources/"
+cp LICENSE Resources/Awake.icns "$app/Contents/Resources/"
 cp Info.plist .build/NextInfo.plist
 plutil -replace CFBundleVersion -string "$version" .build/NextInfo.plist
 plutil -replace CFBundleShortVersionString -string "$version" .build/NextInfo.plist

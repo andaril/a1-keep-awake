@@ -53,7 +53,8 @@ Start with `Sources/App/main.swift`. It starts AppKit and hands control to `AppD
 | [`Sources/Core/Journal/Journal.swift`](../Sources/Core/Journal/Journal.swift) | Event storage and history clearing |
 | [`Sources/Core/Journal/HistorySeries.swift`](../Sources/Core/Journal/HistorySeries.swift) | Statistics and chart points with preserved peaks |
 | [`Tests/Benchmarks/main.swift`](../Tests/Benchmarks/main.swift) | Isolated resource checks and process counters |
-| [`Tools/Icon.swift`](../Tools/Icon.swift) | Build-time icon generation |
+| [`Resources/Awake.icns`](../Resources/Awake.icns) | App icon copied into the bundle by local and CI builds |
+| [`Tools/generate-icon.sh`](../Tools/generate-icon.sh) | Regenerates the icon from [`Tools/Icon.swift`](../Tools/Icon.swift) on demand |
 | [`Tests/Tests.swift`](../Tests/Tests.swift) | Scenario tests that run without launching the app |
 | [`Tests/SleepModeBehavior.swift`](../Tests/SleepModeBehavior.swift) | Checks for independent modes, power changes, lid events and sensor limits |
 
@@ -65,6 +66,10 @@ The window and menu share one `SleepModeController`. It forwards child updates t
 2. **Lid.** `startLid()` checks restrictions. `ClosedLidModeController.start()` saves the recovery snapshot and calls `PrivilegedHelperClient`. The phase changes from `waiting` to `running` after the helper replies and the controller verifies the system sleep lock. The `stop()` method requests restoration. The `finishLid()` method checks the result and returns to `idle`.
 3. **Screen changes.** In `tick()`, display mode updates before closed-lid mode. When the last external display disconnects, the lid controller releases its assertion before calling `displaysleepnow`. Tests use `LidEnvironment` to simulate readings and intercept the command.
 4. **Temperature.** `BackgroundScheduler` passes readings to `applyReadings()`. `TemperatureProtection` evaluates thresholds and delays. The coordinator applies the selected action and returns notification text on the first breach.
+
+## Updating the app icon
+
+After editing `Tools/Icon.swift`, run `zsh Tools/generate-icon.sh` from the project root. The script renders ten PNGs in a temporary directory and replaces `Resources/Awake.icns` only after `iconutil` succeeds. It leaves the app version unchanged. Keep the updated ICNS alongside the drawing code so ordinary builds can copy it directly.
 
 ## Tests
 

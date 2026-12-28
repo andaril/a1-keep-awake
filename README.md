@@ -42,7 +42,7 @@ Under **Modes → Run with lid closed**, turn on **Keep external displays on** t
 
 ## Build and run
 
-Install the Xcode Command Line Tools. Quit any running copy before rebuilding. The [build script](build.sh) compiles for arm64, generates the icon and ad hoc signs the local app. No third-party packages are required.
+Install the Xcode Command Line Tools. Quit any running copy before rebuilding. The [build script](build.sh) compiles for arm64, copies the bundled icon from `Resources/Awake.icns` and ad hoc signs the local app. No third-party packages are required.
 
 ```sh
 git clone --branch develop https://github.com/andaril/a1-keep-awake.git

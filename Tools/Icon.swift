@@ -1,4 +1,4 @@
-// Генератор иконки запускается только при сборке приложения.
+// Tools/generate-icon.sh передаёт временную папку для всех размеров иконки.
 import AppKit
 
 private func ink(_ rgb: Int, _ alpha: CGFloat = 1) -> NSColor {
@@ -114,6 +114,12 @@ private func drawCup(_ graphics: CGContext, scale: CGFloat) {
         swirl.fill()
     }
 }
+
+guard CommandLine.arguments.count == 2 else {
+    print("Для обновления иконки запустите zsh Tools/generate-icon.sh")
+    exit(1)
+}
+let iconset = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 for n in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
         let w = n * scale
@@ -125,7 +131,7 @@ for n in [16, 32, 128, 256, 512] {
         context.cgContext.scaleBy(x: CGFloat(w) / 1024, y: CGFloat(w) / 1024)
         drawCup(context.cgContext, scale: CGFloat(w) / 1024)
         NSGraphicsContext.current = nil
-        let name = ".build/Awake.iconset/icon_\(n)x\(n)\(scale == 2 ? "@2x":"").png"
-        try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: name))
+        let name = "icon_\(n)x\(n)\(scale == 2 ? "@2x":"").png"
+        try bitmap.representation(using: .png, properties: [:])!.write(to: iconset.appending(path: name))
     }
 }

@@ -53,7 +53,8 @@
 | [`Sources/Core/Journal/Journal.swift`](../Sources/Core/Journal/Journal.swift) | Хранение событий и очистка истории |
 | [`Sources/Core/Journal/HistorySeries.swift`](../Sources/Core/Journal/HistorySeries.swift) | Статистика и подготовка точек графика с сохранением пиков |
 | [`Tests/Benchmarks/main.swift`](../Tests/Benchmarks/main.swift) | Изолированные замеры и чтение счётчиков процесса |
-| [`Tools/Icon.swift`](../Tools/Icon.swift) | Генерация иконки при сборке |
+| [`Resources/Awake.icns`](../Resources/Awake.icns) | Готовая иконка для локальной сборки и CI |
+| [`Tools/generate-icon.sh`](../Tools/generate-icon.sh) | Создание иконки из [`Tools/Icon.swift`](../Tools/Icon.swift) по запросу |
 | [`Tests/Tests.swift`](../Tests/Tests.swift) | Проверки по сценариям без запуска приложения |
 | [`Tests/SleepModeBehavior.swift`](../Tests/SleepModeBehavior.swift) | Проверки независимости режимов и реакции на питание, крышку и датчики |
 
@@ -65,6 +66,10 @@
 2. **Крышка.** `startLid()` проверяет ограничения. `ClosedLidModeController.start()` сохраняет снимок восстановления и обращается к `PrivilegedHelperClient`. После ответа помощника и проверки системного запрета фаза меняется с `waiting` на `running`. Команда `stop()` начинает восстановление. Метод `finishLid()` проверяет результат и возвращает фазу `idle`.
 3. **Смена экранов.** В `tick()` сначала обновляется режим дисплея, затем режим крышки. Если отключён последний внешний экран, контроллер крышки снимает свой запрет до вызова `displaysleepnow`. В тестах `LidEnvironment` подменяет показания и команду отключения.
 4. **Температура.** `BackgroundScheduler` передаёт измерения в `applyReadings()`. `TemperatureProtection` проверяет пороги и задержку. Координатор применяет выбранное действие и возвращает текст уведомления при первом превышении.
+
+## Обновление иконки
+
+После изменения рисунка в `Tools/Icon.swift` запустите `zsh Tools/generate-icon.sh` из корня проекта. Скрипт создаёт десять PNG во временной папке и заменяет `Resources/Awake.icns` только после успешного выполнения `iconutil`. Версия приложения остаётся прежней. Сохраняйте обновлённый ICNS в репозитории вместе с кодом рисунка, чтобы при обычной сборке было достаточно скопировать файл.
 
 ## Проверки
 
