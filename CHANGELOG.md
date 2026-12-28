@@ -7,6 +7,7 @@
 ### Fixed
 
 - The window fits the available screen space. You can scroll to the automatic cleanup settings on the Recording page even on smaller displays.
+- The main window no longer opens over another app’s full-screen window and can be moved between desktops in Mission Control.
 
 ## v10
 
@@ -56,6 +57,7 @@
 ### Исправлено
 
 - Окно помещается в рабочую область экрана. Даже на небольшом дисплее страницу «Запись данных» можно прокрутить до настроек автоочистки.
+- Главное окно больше не открывается поверх чужого полноэкранного приложения. Его можно перемещать между рабочими столами в Mission Control.
 
 ## v10 (RU)
 

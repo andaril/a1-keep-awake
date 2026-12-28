@@ -52,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = AppIdentity.name
+        // Главное окно участвует в Mission Control и не присоединяется к чужому полноэкранному окну.
+        window.collectionBehavior = [.primary, .managed, .fullScreenPrimary]
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.delegate = self
@@ -74,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         fitWindow(in: screen.visibleFrame)
     }
 
-    func fitWindow(in area: NSRect) {
+    func fitWindow(in area: NSRect, keepPosition: Bool = false) {
         guard let window, !window.styleMask.contains(.fullScreen), !area.isEmpty else { return }
         window.minSize = NSSize(width: min(750, area.width), height: min(575, area.height))
         window.maxSize = area.size
@@ -82,14 +84,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var frame = window.frame
         frame.size.width = min(max(frame.width, window.minSize.width), area.width)
         frame.size.height = min(max(frame.height, window.minSize.height), area.height)
-        frame.origin.x = min(max(frame.minX, area.minX), area.maxX - frame.width)
-        frame.origin.y = min(max(frame.minY, area.minY), area.maxY - frame.height)
+        if !keepPosition {
+            frame.origin.x = min(max(frame.minX, area.minX), area.maxX - frame.width)
+            frame.origin.y = min(max(frame.minY, area.minY), area.maxY - frame.height)
+        }
         if frame != window.frame { window.setFrame(frame, display: true) }
     }
 
     func windowDidChangeScreen(_ notification: Notification) {
         guard let screen = window?.screen else { return }
-        fitWindow(in: screen.visibleFrame)
+        // При переносе между экранами положение задаёт курсор, даже если окно пересекает границу.
+        fitWindow(in: screen.visibleFrame, keepPosition: true)
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
@@ -185,12 +190,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Окно и завершение приложения
 
     @objc func show() {
-        let window = prepareWindow()
         if NSApp.isHidden { NSApp.unhide(nil) }
+        // macOS выбирает рабочий стол при первом показе окна, пока приложение ещё может быть агентом.
+        updateAppIcons(presentingWindow: true)
+        let window = prepareWindow()
         if window.isMiniaturized { window.deminiaturize(nil) }
         controller.visible = true
         window.makeKeyAndOrderFront(nil)
-        updateAppIcons()
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationDidHide(_ notification: Notification) { updateAppIcons() }

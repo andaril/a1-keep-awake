@@ -37,10 +37,12 @@ extension AppDelegate {
 
     // Перекрытие окна другим приложением не должно убирать значок из Dock.
     // Когда Dock недоступен, оставляем вход через чашку, не меняя настройки.
-    func updateAppIcons() {
+    func updateAppIcons(presentingWindow: Bool = false) {
         let prefs = UserDefaults.standard
         window?.level = prefs.bool(forKey: "top") ? .floating : .normal
-        let presented = window?.isVisible == true && window?.isMiniaturized == false && !NSApp.isHidden
+        let presented =
+            presentingWindow
+            || (window?.isVisible == true && window?.isMiniaturized == false && !NSApp.isHidden)
         let dock = presented && prefs.flag("dock", default: true)
         let policy: NSApplication.ActivationPolicy = dock ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
