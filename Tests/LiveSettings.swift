@@ -71,8 +71,17 @@ extension Tests {
         closed = false
         let limits = startBoth()
         let deadline = limits.nextDeadline
+        change("displayMinutes", 1, on: limits)
+        precondition(limits.nextDeadline == deadline)
+        limits.display.stop()
+        limits.display.start(blockedBy: nil, closed: false)
+        guard let next = limits.nextDeadline, let started = limits.display.started else {
+            preconditionFailure("Нет таймера следующего сеанса")
+        }
+        precondition(next == started.addingTimeInterval(60))
+        precondition(limits.lid.isActive)
         change("displayMinutes", 0, on: limits)
-        precondition(deadline != nil && limits.nextDeadline == deadline)
+        precondition(limits.nextDeadline == next)
         change("onlyAC", true, on: limits)
         change("onlyAC", false, on: limits)
         reading = battery

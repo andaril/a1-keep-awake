@@ -159,7 +159,6 @@ struct SettingsView: View {
                             "delay", "limits", "notifyHeat", "logEnabled", "logMB", "logDays",
                             "historySeconds", "temperatureGraph", "batteryGraph", "activeHistory", "delta",
                         ] + EventKind.allCases.map(\.key) { prefs.removeObject(forKey: key) }
-                        controller.lid.minutes = 120
                         refreshInterface()
                         model.objectWillChange.send()
                     }
@@ -180,8 +179,7 @@ struct SettingsView: View {
         }
         Section(tr("Keep display on", "Не гасить дисплей")) {
             flag("autoDisplay", tr("Enable at launch", "Включать при запуске"))
-            choice(
-                "displayMinutes", tr("Next session", "Следующий сеанс"), displayDurations, 0, durationLabel)
+            ModeDurationPicker(.display, title: tr("Next session", "Следующий сеанс"))
             flag("displayAC", tr("AC power only", "Только от сети")).disabled(prefs.bool(forKey: "onlyAC"))
             choice("displayThreshold", tr("Stop on battery at", "Отключать при заряде"), Array(0...100), 15) {
                 $0 == 0 ? tr("Never", "Никогда") : "≤ \($0)%"
@@ -189,9 +187,7 @@ struct SettingsView: View {
         }
         Section(tr("Run with lid closed", "Работа с закрытой крышкой")) {
             flag("auto", tr("Request at launch", "Запрашивать при запуске"))
-            LidDurationPicker(lid: controller.lid).onChange(of: controller.lid.minutes) { _, m in
-                set(m, "duration")
-            }
+            ModeDurationPicker(.lid).disabled(controller.lid.phase != .idle)
             flag("lidAC", tr("AC power only", "Только от сети")).disabled(prefs.bool(forKey: "onlyAC"))
             flag("protect", tr("Stop on low battery", "Останавливать при низком заряде"), true)
             if prefs.flag("protect", default: true) {

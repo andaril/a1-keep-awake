@@ -61,6 +61,8 @@ If you received a ZIP, verify its source before opening it. Extract the app, mov
 
 ## Quick start
 
+Choose **Custom…** in **Status**, **Settings → Modes** or the cup menu to set a timer from 1 minute to 7 days. Enter `1` for one minute. Both `75` and `1:15` give you an hour and 15 minutes. Each mode remembers its own duration for the next session. Choose **Indefinitely** to run without a timer.
+
 1. Open **Status**, choose a duration and switch on a mode. For closed-lid mode, authorize the request and **wait for “Ready to close the lid”** before closing it. Keep the running MacBook on a ventilated surface and out of closed bags.
 2. **Left-click the cup** to toggle display mode. Under **Settings → General → Left click on cup**, you can assign closed-lid mode or the main window instead. Right-click, Control-click or Option-click opens the menu. A filled cup means display mode is enabled. A crescent means closed-lid mode is active. Both symbols can appear together.
 3. By default, **⌘W** hides the window and leaves sessions running. Hiding or minimizing the window removes the app icon from the Dock. Right-click the menu bar cup and choose **Open a1 Keep Awake** to return. The cup stays available while the window is hidden, even if you normally hide it. **Stop all** ends both sessions. **⌘Q** ends them and quits.

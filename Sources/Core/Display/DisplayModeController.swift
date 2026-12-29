@@ -25,8 +25,9 @@ final class DisplayModeController: ObservableObject {
             return
         }
         message = ""
-        started = Date()
-        current = DisplaySession(minutes: UserDefaults.standard.integer(forKey: "displayMinutes"))
+        let now = Date()
+        started = now
+        current = DisplaySession(minutes: ModeDuration.display.selected(), now: now)
         journal.record(tr("Keep display on enabled.", "Включён режим «Не гасить дисплей»."))
         syncDisplay(closed: closed)
         onModeChange()

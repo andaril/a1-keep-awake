@@ -28,6 +28,7 @@ struct Tests {
         testMigration()
         testJournal()
         testProtection()
+        testModeDurations()
         testDisplay()
         testLidMonitor()
         testSleepModeBehavior()
@@ -52,6 +53,8 @@ struct Tests {
         for lang in ["en", "ru"] {
             UserDefaults.standard.set(lang, forKey: "language")
             precondition(Page.status.title == (lang == "ru" ? "Статус" : "Status"))
+            precondition(ModeDuration.label(1) == (lang == "ru" ? "1 мин" : "1 min"))
+            precondition(ModeDuration.label(75) == (lang == "ru" ? "1 ч 15 мин" : "1 h 15 min"))
             precondition(Set(Page.allCases.map(\.title)).count == Page.allCases.count)
             precondition(Page.allCases.compactMap(\.groupTitle).count == 2)
         }
@@ -174,10 +177,49 @@ struct Tests {
         print("Проверены журнал, нагрев и отключение питания")
     }
 
+    static func testModeDurations() {
+        for (text, minutes) in [
+            ("1", 1), ("0:01", 1), (" 75 ", 75), ("1:15", 75), ("8:01", 481),
+            ("167:59", 10079), ("168:00", 10080), ("10080", 10080),
+        ] {
+            precondition(ModeDuration.parse(text) == minutes)
+        }
+        for text in [
+            "", "0", "0:00", "-1", "+1", "1.5", ":30", "1:", "1:5", "1:60", "1:00:00", "1:+1",
+            "168:01", "10081", "999999999999999999999:00", "5 min",
+        ] {
+            precondition(ModeDuration.parse(text) == nil)
+        }
+
+        let suite = UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        precondition(ModeDuration.display.selected(in: prefs) == 0)
+        precondition(ModeDuration.lid.selected(in: prefs) == 120)
+        prefs.set(1, forKey: "displayMinutes")
+        prefs.set(10080, forKey: "duration")
+        let restored = UserDefaults(suiteName: suite)!
+        precondition(ModeDuration.display.selected(in: restored) == 1)
+        precondition(ModeDuration.lid.selected(in: restored) == 10080)
+        for mode in [ModeDuration.display, .lid] {
+            for value in [0, 1, 60, 75, 480, 10080] {
+                precondition(mode.choices(including: value).filter { $0 == value }.count == 1)
+            }
+            prefs.set(0, forKey: mode.rawValue)
+            precondition(mode.selected(in: prefs) == 0)
+            prefs.set(Int.max, forKey: mode.rawValue)
+            precondition(mode.selected(in: prefs) == mode.defaultMinutes)
+        }
+        print("Проверены ввод длительности, границы и отдельное сохранение таймеров")
+    }
+
     static func testDisplay() {
         let controller = SleepModeController(journal: Journal(store: nil))
         let now = Date()
         precondition(!DisplaySession(minutes: 0).expired(at: .distantFuture))
+        let minute = DisplaySession(minutes: 1, now: now)
+        precondition(!minute.expired(at: now.addingTimeInterval(59)))
+        precondition(minute.expired(at: now.addingTimeInterval(60)))
         let timed = DisplaySession(minutes: 5, now: now)
         precondition(!timed.expired(at: now.addingTimeInterval(299)))
         precondition(timed.expired(at: now.addingTimeInterval(300)))

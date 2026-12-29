@@ -2,7 +2,6 @@ import SwiftUI
 
 struct StatusView: View {
     @ObservedObject var controller: SleepModeController
-    @AppStorage("displayMinutes") var displayMinutes = 0
     @AppStorage("systemProtection") var protection = true
     @AppStorage("sensors") var sensors = false
     @AppStorage("onlyAC") var onlyAC = false
@@ -51,9 +50,7 @@ struct StatusView: View {
                     Label(tr("Keep display on", "Не гасить дисплей"), systemImage: "display").font(.headline)
                 }
                 if !controller.display.isActive {
-                    Picker(tr("Duration", "Длительность"), selection: $displayMinutes) {
-                        ForEach(displayDurations, id: \.self) { Text(durationLabel($0)).tag($0) }
-                    }
+                    ModeDurationPicker(.display)
                 } else {
                     if controller.display.paused {
                         Text(
@@ -84,7 +81,7 @@ struct StatusView: View {
                 if running {
                     clock(controller.lid.until, controller.lid.started)
                 } else {
-                    LidDurationPicker(lid: controller.lid)
+                    ModeDurationPicker(.lid).disabled(controller.lid.phase != .idle)
                 }
                 if !controller.lid.message.isEmpty {
                     Text(controller.lid.message).foregroundStyle(.secondary)
@@ -105,9 +102,6 @@ struct StatusView: View {
                 }
             }
         }.formStyle(.grouped).toggleStyle(.switch)
-            .onChange(of: controller.lid.minutes) { _, value in
-                UserDefaults.standard.set(value, forKey: "duration")
-            }
     }
 
     // Секундное обновление ограничено видимым счётчиком. Сроками управляет BackgroundScheduler.

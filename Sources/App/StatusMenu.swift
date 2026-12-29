@@ -1,9 +1,11 @@
 import AppKit
 
-let displayDurations = [0, 5, 15, 30, 60, 120, 240, 480]
-func durationLabel(_ m: Int) -> String {
-    m == 0
-        ? tr("Indefinitely", "Бессрочно") : m < 60 ? tr("\(m) min", "\(m) мин") : tr("\(m/60) h", "\(m/60) ч")
+var appAppearance: NSAppearance {
+    switch UserDefaults.standard.string(forKey: "theme") {
+    case "dark": return NSAppearance(named: .darkAqua) ?? NSApp.effectiveAppearance
+    case "light": return NSAppearance(named: .aqua) ?? NSApp.effectiveAppearance
+    default: return NSApp.effectiveAppearance
+    }
 }
 
 // Заливка и луна независимы. macOS сама задаёт цвет шаблонной иконки.
@@ -117,33 +119,39 @@ extension AppDelegate {
     private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         // SwiftUI задаёт тему только окну. При скрытом старте окна может ещё не быть.
-        switch UserDefaults.standard.string(forKey: "theme") {
-        case "dark": menu.appearance = NSAppearance(named: .darkAqua)
-        case "light": menu.appearance = NSAppearance(named: .aqua)
-        default: menu.appearance = NSApp.effectiveAppearance
-        }
+        menu.appearance = appAppearance
 
         func add(_ name: String, _ action: Selector?, to parent: NSMenu) -> NSMenuItem {
             let entry = parent.addItem(withTitle: name, action: action, keyEquivalent: "")
             entry.target = self
             return entry
         }
+        func addDuration(_ mode: ModeDuration, title: String) {
+            let choices = NSMenu()
+            choices.appearance = menu.appearance
+            let selected = mode.selected()
+            for minutes in mode.choices(including: selected) {
+                let choice = add(ModeDuration.label(minutes), #selector(choose(_:)), to: choices)
+                choice.representedObject = mode
+                choice.tag = minutes
+                choice.state = minutes == selected ? .on : .off
+            }
+            choices.addItem(.separator())
+            let custom = add(tr("Custom…", "Своя длительность…"), #selector(customDuration(_:)), to: choices)
+            custom.representedObject = mode
+            add(title, nil, to: menu).submenu = choices
+        }
+
         let display = add(tr("Keep display on", "Не гасить дисплей"), #selector(toggleDisplay), to: menu)
         display.state = controller.display.isActive ? .on : .off
         if let end = controller.display.current?.deadline {
-            _ = add(tr("Until ", "До ") + end.formatted(date: .omitted, time: .shortened), nil, to: menu)
+            let date: Date.FormatStyle.DateStyle =
+                Calendar.current.isDateInToday(end) ? .omitted : .abbreviated
+            _ = add(tr("Until ", "До ") + end.formatted(date: date, time: .shortened), nil, to: menu)
         } else if controller.display.isActive {
             _ = add(tr("Indefinitely", "Бессрочно"), nil, to: menu)
         }
-        let choices = NSMenu()
-        choices.appearance = menu.appearance
-        let selected = UserDefaults.standard.integer(forKey: "displayMinutes")
-        for m in displayDurations {
-            let choice = add(durationLabel(m), #selector(choose(_:)), to: choices)
-            choice.tag = m
-            choice.state = m == selected ? .on : .off
-        }
-        add(tr("Next display session", "Длительность следующего включения"), nil, to: menu).submenu = choices
+        addDuration(.display, title: tr("Next display session", "Следующий сеанс дисплея"))
         menu.addItem(.separator())
         let lidTitle: String
         switch controller.lid.phase {
@@ -157,6 +165,9 @@ extension AppDelegate {
                 ? nil : #selector(toggleLid),
             to: menu)
         lid.state = controller.lid.phase == .running ? .on : .off
+        if controller.lid.phase == .idle {
+            addDuration(.lid, title: tr("Next closed-lid session", "Следующий сеанс с закрытой крышкой"))
+        }
         menu.addItem(.separator())
         _ = add(tr("Open \(AppIdentity.name)", "Открыть \(AppIdentity.name)"), #selector(show), to: menu)
         _ = add(tr("History…", "Журнал событий…"), #selector(openJournal), to: menu)
@@ -166,7 +177,13 @@ extension AppDelegate {
     }
 
     @objc func choose(_ sender: NSMenuItem) {
-        UserDefaults.standard.set(sender.tag, forKey: "displayMinutes")
+        guard let mode = sender.representedObject as? ModeDuration else { return }
+        UserDefaults.standard.set(sender.tag, forKey: mode.rawValue)
+    }
+
+    @objc func customDuration(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? ModeDuration else { return }
+        DurationPrompt().run(for: mode)
     }
     @objc func toggleDisplay() {
         controller.toggleDisplay()

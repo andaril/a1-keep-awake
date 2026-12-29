@@ -11,10 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let prefs = UserDefaults.standard
         prefs.register(defaults: [
-            "protect": true, "duration": 120, "displayMinutes": 0, "displayThreshold": 15,
+            "protect": true, "displayThreshold": 15,
         ])
-        let duration = prefs.integer(forKey: "duration")
-        controller.lid.minutes = (0...480).contains(duration) ? duration : 120
         controller.journal.record(tr("\(AppIdentity.name) started.", "\(AppIdentity.name) запущен."), .app)
         controller.refreshBattery()
         controller.checkProtection()

@@ -17,7 +17,6 @@ final class ClosedLidModeController: ObservableObject {
     var canToggle: Bool { phase != .stopping && !preparingAccess && !recovering }
 
     @Published var phase = LidPhase.idle
-    @Published var minutes = 120
     @Published var message = ""
     @Published var fallback = false
     var started: Date?
@@ -119,9 +118,11 @@ final class ClosedLidModeController: ObservableObject {
         phase = .running
         journal.record(tr("Closed-lid mode enabled.", "Включена работа с закрытой крышкой."))
         monitor = LidMonitor()
-        started = Date()
-        lastSleepCheck = Date()
-        until = minutes == 0 ? nil : Date().addingTimeInterval(Double(minutes * 60))
+        let now = Date()
+        started = now
+        lastSleepCheck = now
+        let minutes = ModeDuration.lid.selected()
+        until = minutes == 0 ? nil : now.addingTimeInterval(Double(minutes * 60))
         systemSleepAssertion = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled],
             reason: tr("\(AppIdentity.name) session", "Сеанс \(AppIdentity.name)"))

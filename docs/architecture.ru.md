@@ -43,7 +43,8 @@
 | [`Sources/Core/ClosedLid/ClosedLidModeController.swift`](../Sources/Core/ClosedLid/ClosedLidModeController.swift) | Авторизация, работа с крышкой и восстановление сна |
 | [`Sources/Core/ClosedLid/LidEnvironment.swift`](../Sources/Core/ClosedLid/LidEnvironment.swift) | Системные операции, заменяемые в тестах |
 | [`Sources/Core/Temperature/TemperatureProtection.swift`](../Sources/Core/Temperature/TemperatureProtection.swift) | Нагрев macOS, оценка показаний и предупреждения |
-| [`Sources/Views/LidDurationPicker.swift`](../Sources/Views/LidDurationPicker.swift) | Общий выбор длительности в статусе и настройках |
+| [`Sources/Core/ModeDuration.swift`](../Sources/Core/ModeDuration.swift) | Готовые варианты, проверка ввода и отдельные настройки в минутах. Каждый режим читает длительность при запуске, чтобы последующие изменения не сдвигали срок завершения |
+| [`Sources/Views/ModeDurationPicker.swift`](../Sources/Views/ModeDurationPicker.swift) | Выбор длительности для обоих режимов и общий с меню чашки диалог ввода |
 | [`Sources/Core/Display/DisplaySession.swift`](../Sources/Core/Display/DisplaySession.swift) | Срок действия режима дисплея и порог заряда |
 | [`Sources/Core/ClosedLid/LidMonitor.swift`](../Sources/Core/ClosedLid/LidMonitor.swift) | Датчик крышки и проверка подключённых экранов |
 | [`Sources/Core/PrivilegedAccess/PrivilegedHelperClient.swift`](../Sources/Core/PrivilegedAccess/PrivilegedHelperClient.swift) | Жизненный цикл помощника и ответы на команды |

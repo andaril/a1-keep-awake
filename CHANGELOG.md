@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Added
+
+- Both modes now accept custom timers from 1 minute to 7 days in Status, Settings and the cup menu. Enter minutes or hours and minutes, such as `75` or `1:15`.
+
 ## v13
 
 ### Fixed
@@ -55,6 +59,10 @@
 <a id="ru"></a>
 
 ## Ещё не выпущено
+
+### Добавлено
+
+- Для обоих режимов можно задать таймер от 1 минуты до 7 суток в разделе «Статус», в настройках и в меню чашки. Введите длительность в минутах или в часах и минутах, например `75` или `1:15`.
 
 ## v13 (RU)
 

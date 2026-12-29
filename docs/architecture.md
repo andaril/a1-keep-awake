@@ -43,7 +43,8 @@ Start with `Sources/App/main.swift`. It starts AppKit and hands control to `AppD
 | [`Sources/Core/ClosedLid/ClosedLidModeController.swift`](../Sources/Core/ClosedLid/ClosedLidModeController.swift) | Authorization, closed-lid mode and sleep restoration |
 | [`Sources/Core/ClosedLid/LidEnvironment.swift`](../Sources/Core/ClosedLid/LidEnvironment.swift) | System operations replaced in tests |
 | [`Sources/Core/Temperature/TemperatureProtection.swift`](../Sources/Core/Temperature/TemperatureProtection.swift) | System thermal state, sensor readings and alerts |
-| [`Sources/Views/LidDurationPicker.swift`](../Sources/Views/LidDurationPicker.swift) | Shared duration picker in Status and Settings |
+| [`Sources/Core/ModeDuration.swift`](../Sources/Core/ModeDuration.swift) | Presets, custom input validation and independent preferences in minutes. Each mode reads its preference at session start so later edits leave the deadline unchanged |
+| [`Sources/Views/ModeDurationPicker.swift`](../Sources/Views/ModeDurationPicker.swift) | Duration picker for both modes and the custom dialog shared with the cup menu |
 | [`Sources/Core/Display/DisplaySession.swift`](../Sources/Core/Display/DisplaySession.swift) | Display session deadline and battery threshold |
 | [`Sources/Core/ClosedLid/LidMonitor.swift`](../Sources/Core/ClosedLid/LidMonitor.swift) | Lid sensor and connected display checks |
 | [`Sources/Core/PrivilegedAccess/PrivilegedHelperClient.swift`](../Sources/Core/PrivilegedAccess/PrivilegedHelperClient.swift) | Helper lifecycle and command replies |
