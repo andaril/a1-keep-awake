@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## v14
+
 ### Added
 
 - Both modes now accept custom timers from 1 minute to 7 days in Status, Settings and the cup menu. Enter minutes or hours and minutes, such as `75` or `1:15`.
@@ -59,6 +61,8 @@
 <a id="ru"></a>
 
 ## Ещё не выпущено
+
+## v14 (RU)
 
 ### Добавлено
 
