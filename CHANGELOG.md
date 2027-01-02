@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+## v16
+
+### Added
+
+- Click **Check for Updates** in **Status** or **About** to check GitHub for a newer stable release and open its release page. Checks run only on request.
+- Compare temperature sensors, select or clear all sensors with one checkbox, and inspect values at the pointer. History remembers your selection and exports all selected sensors to CSV.
+- The battery chart shows current power separately and highlights time on external power in green. New samples distinguish charging from external power without charging. Older readings use saved power events when available. Charts load in the background.
+
 ## v14
 
 ### Added
@@ -61,6 +69,14 @@
 <a id="ru"></a>
 
 ## Ещё не выпущено
+
+## v16 (RU)
+
+### Добавлено
+
+- В разделах «Статус» и «О программе» появилась кнопка «Проверить обновления». Проверка запускается только по нажатию. Если на GitHub доступна новая стабильная версия, появится ссылка на её страницу.
+- В журнале можно сравнить несколько датчиков температуры, выбрать все или снять выделение одним флажком. Наведите указатель на график, чтобы увидеть показания. Выбор сохраняется и учитывается при экспорте CSV.
+- На графике заряда текущее питание показано отдельно, а периоды работы от сети подсвечены зелёным. Новые замеры различают зарядку и питание от сети без зарядки. Для старых замеров используются сохранившиеся события питания. Графики загружаются в фоне.
 
 ## v14 (RU)
 
