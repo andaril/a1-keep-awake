@@ -188,7 +188,9 @@ final class BackgroundScheduler {
             return
         }
         var sample = [String: Double]()
-        if plan.saveBattery, let percent = controller.percent { sample["%"] = Double(percent) }
+        // Процент и состояние берём из одного снимка. При сбое не записываем устаревшие данные.
+        let battery = plan.saveBattery ? controller.readBattery() : nil
+        if let percent = battery?.percent, (0...100).contains(percent) { sample["%"] = Double(percent) }
         if plan.saveTemperature {
             let delta = Double(prefs.integer(forKey: "delta"))
             for (key, value) in controller.temperature.readings {
@@ -197,6 +199,6 @@ final class BackgroundScheduler {
                 previous[key] = value
             }
         }
-        controller.journal.sample(sample)
+        controller.journal.sample(sample, power: battery?.power, interval: plan.historySeconds)
     }
 }

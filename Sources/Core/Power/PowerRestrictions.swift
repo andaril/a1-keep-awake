@@ -2,9 +2,16 @@ import Foundation
 import IOKit.ps
 
 /// Если IOKit временно не видит батарею, сеанс сохраняет последние известные показания.
-struct BatteryReading {
+struct BatteryReading: Equatable {
     let percent: Int?
     let plugged: Bool
+    var charging: Bool?
+    var sourceKnown = true
+    var power: BatteryPower? {
+        guard sourceKnown else { return nil }
+        guard plugged else { return .battery }
+        return charging.map { $0 ? .charging : .external } ?? .connected
+    }
 
     static func current() -> BatteryReading? {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -16,9 +23,11 @@ struct BatteryReading {
                     as? [String: Any],
                 source["Type"] as? String == "InternalBattery"
             else { continue }
+            let state = source["Power Source State"] as? String
             return BatteryReading(
                 percent: source["Current Capacity"] as? Int,
-                plugged: source["Power Source State"] as? String == "AC Power")
+                plugged: state == "AC Power", charging: source["Is Charging"] as? Bool,
+                sourceKnown: state == "AC Power" || state == "Battery Power")
         }
         return nil
     }

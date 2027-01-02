@@ -35,6 +35,8 @@ struct Event: Identifiable, Codable {
     let text: String
     var kind: String?
     var readings: [String: Double]?
+    var power: BatteryPower?
+    var interval: Int?
 }
 
 /// Управляет локальным журналом. Подключение открывается по требованию.
@@ -93,6 +95,8 @@ final class Journal: ObservableObject {
             close()
             return false
         }
+        // Короткое пересечение с чтением графика не должно приводить к потере записи.
+        sqlite3_busy_timeout(db, 1000)
         if let old = store?.data(forKey: legacyKey),
             let rows = try? JSONDecoder().decode([Event].self, from: old)
         {
@@ -132,11 +136,14 @@ final class Journal: ObservableObject {
         }
         append(Event(id: UUID(), date: Date(), text: text, kind: category.rawValue))
     }
-    func sample(_ values: [String: Double]) {
+    func sample(_ values: [String: Double], power: BatteryPower? = nil, interval: Int? = nil) {
         guard enabled, !values.isEmpty else { return }
         let text = values.keys.sorted().map { "\($0) \(String(format:"%.1f",values[$0]!))" }.joined(
             separator: " · ")
-        append(Event(id: UUID(), date: Date(), text: text, kind: "Измерения", readings: values))
+        append(
+            Event(
+                id: UUID(), date: Date(), text: text, kind: "Измерения", readings: values,
+                power: values["%"] == nil ? nil : power, interval: interval))
     }
     private func append(_ event: Event) {
         if url == nil {
@@ -218,62 +225,10 @@ final class Journal: ObservableObject {
         return rows
     }
 
-    // До 7 суток при самом частом интервале (одна запись в минуту).
-    // Выборку ограничиваем до раскрытия словаря датчиков. В SQLite JSON записан
-    // в BLOB, поэтому явно приводим его к TEXT перед вызовом функций JSON.
-    func measurements(since: Date, battery: Bool) -> [String: [HistoryPoint]] {
-        var result = [String: [HistoryPoint]]()
-        if url == nil {
-            for event in entries.reversed() where event.date >= since {
-                guard let readings = event.readings else { continue }
-                for (key, value) in readings where (key == "%") == battery {
-                    result[key, default: []].append(HistoryPoint(date: event.date, value: value))
-                }
-            }
-            return result
-        }
-        guard openForReading() else { return [:] }
-        let source = """
-            WITH samples AS (
-                SELECT t, CAST(data AS TEXT) AS payload FROM history
-                WHERE t >= ? AND sample = 1 ORDER BY t DESC, rowid DESC LIMIT 10080
-            )
-            """
-        let query =
-            battery
-            ? """
-            SELECT t, '%', json_extract(payload, '$.readings.%') FROM samples
-            WHERE json_valid(payload)
-            """
-            : """
-            SELECT t, key, value FROM samples,
-                json_each(CASE WHEN json_valid(payload) THEN payload END, '$.readings')
-            WHERE key != '%'
-            """
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, source + "\n" + query, -1, &stmt, nil) == SQLITE_OK else {
-            failure = tr("Unable to read measurements.", "Не удалось прочитать измерения.")
-            return [:]
-        }
-        sqlite3_bind_double(stmt, 1, since.timeIntervalSince1970)
-        var status = sqlite3_step(stmt)
-        while status == SQLITE_ROW {
-            defer { status = sqlite3_step(stmt) }
-            guard sqlite3_column_type(stmt, 2) != SQLITE_NULL, let key = sqlite3_column_text(stmt, 1) else {
-                continue
-            }
-            let date = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 0))
-            let point = HistoryPoint(date: date, value: sqlite3_column_double(stmt, 2))
-            result[String(cString: key), default: []].append(point)
-        }
-        guard status == SQLITE_DONE else {
-            failure = tr("Unable to read measurements.", "Не удалось прочитать измерения.")
-            return [:]
-        }
-        // ORDER BY внутри CTE определяет выборку, но не порядок после json_each.
-        for key in Array(result.keys) { result[key]?.sort { $0.date < $1.date } }
-        return result
+    // В фоновую задачу не передаём ни подключение писателя, ни сам журнал.
+    func chartSource() -> HistorySource {
+        guard let url else { return .memory(entries) }
+        return openForReading() ? .file(url) : .memory([])
     }
 
     func clear() {

@@ -67,7 +67,10 @@ struct MainView: View {
                         controller.page)
                 case .recovery: RecoveryView(controller: controller)
                 case .guide: GuideView()
-                case .history: if controller.visible { JournalView(journal: controller.journal) }
+                case .history:
+                    if controller.visible {
+                        JournalView(journal: controller.journal, currentBattery: controller.currentBattery)
+                    }
                 case .help, .blockers, .commands, .about:
                     if controller.visible { HelpView(page: controller.page).id(controller.page) }
                 }

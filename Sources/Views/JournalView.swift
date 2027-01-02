@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 struct JournalPrivacyNote: View {
@@ -13,23 +12,29 @@ struct JournalPrivacyNote: View {
     }
 }
 
-private final class HistoryPage: ObservableObject {
+@MainActor
+final class HistoryPage: ObservableObject {
     @Published var range = 24
     @Published var tab = 0
     @Published var search = "" { didSet { filterEvents() } }
-    @Published var sensor = "" { didSet { selectSeries() } }
+    @Published var refresh = 0
     @Published var kind = "" { didSet { filterEvents() } }
     @Published var clear = false
     @Published var error = ""
     private(set) var rows = [Event]()
     @Published private(set) var filtered = [Event]()
-    @Published private(set) var series = HistorySeries()
-    private var measurements = [String: [HistoryPoint]]()
-    private(set) var sensors = [String]()
-    private var sampleRevision = -1
+    @Published private(set) var data = [String: HistorySeries]()
+    @Published var selection = HistorySelection([])
+    @Published private(set) var loading = false
+    private var loadedRange: Int?
+    private var loadedTab: Int?
+    var selected: [String] {
+        tab == 2 ? ["%"] : selection.names.filter(selection.selected.contains)
+    }
+    var canExport: Bool {
+        tab == 0 ? !filtered.isEmpty : !loading && selected.contains { data[$0] != nil }
+    }
 
-    var selected: String { tab == 2 ? "%" : sensor }
-    private func selectSeries() { series = HistorySeries(measurements[selected] ?? []) }
     private func filterEvents() {
         guard !kind.isEmpty || !search.isEmpty else {
             filtered = rows
@@ -40,31 +45,52 @@ private final class HistoryPage: ObservableObject {
                 && (search.isEmpty || row.text.localizedCaseInsensitiveContains(search))
         }
     }
-    func load(_ journal: Journal, onWrite: Bool = false) {
-        // Записи о питании, открытии крышки и т. п. не меняют точки графика.
-        if onWrite && tab != 0 && sampleRevision == journal.sampleRevision { return }
-        defer { if !journal.enabled { journal.close() } }
+    func load(_ journal: Journal) async {
+        guard !Task.isCancelled else { return }
         let since = Date().addingTimeInterval(-3600 * Double(range))
+        error = ""
         if tab == 0 {
-            measurements = [:]
-            sensors = []
-            series = HistorySeries()
+            data = [:]
+            loading = false
             rows = journal.fetch(since: since, maxRows: 3000)
+            if !journal.enabled { journal.close() }
             filterEvents()
-        } else {
-            rows = []
-            filtered = []
-            sampleRevision = journal.sampleRevision
-            measurements = journal.measurements(since: since, battery: tab == 2)
-            sensors = tab == 1 ? measurements.keys.sorted() : []
-            if tab == 1 && !sensors.contains(sensor) {
-                sensor = sensors.first ?? ""
-            } else {
-                selectSeries()
-            }
+            return
         }
+        rows = []
+        filtered = []
+        let battery = tab == 2
+        let source = journal.chartSource()
+        if !journal.enabled { journal.close() }
+        // При очередной записи оставляем на экране график и позицию прокрутки.
+        loading = loadedRange != range || loadedTab != tab || data.isEmpty
+        do {
+            let result = try await source.load(since: since, battery: battery)
+            guard !Task.isCancelled else { return }
+            loadedRange = range
+            loadedTab = tab
+            data = result
+            if !battery {
+                selection = HistorySelection(
+                    result.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            data = [:]
+            self.error = tr("Unable to read measurements.", "Не удалось прочитать измерения.")
+        }
+        loading = false
     }
+
+    func unload() {
+        loading = false
+        data = [:]
+        rows = []
+        filtered = []
+    }
+
     func export() {
+        guard canExport else { return }
         let picker = NSSavePanel()
         picker.nameFieldStringValue = "a1-keep-awake.csv"
         guard picker.runModal() == .OK, let url = picker.url else { return }
@@ -80,10 +106,12 @@ private final class HistoryPage: ObservableObject {
                     date: format.string(from: row.date), category: category, detail: row.text)
             }
         } else {
-            for point in series.points {
-                result += JournalCSV.row(
-                    date: format.string(from: point.date), category: sample, detail: selected,
-                    value: point.value)
+            for name in selected {
+                for point in data[name]?.points ?? [] {
+                    result += JournalCSV.row(
+                        date: format.string(from: point.date), category: sample, detail: name,
+                        value: point.value)
+                }
             }
         }
         do { try result.write(to: url, atomically: true, encoding: .utf8) } catch {
@@ -93,7 +121,8 @@ private final class HistoryPage: ObservableObject {
 }
 struct JournalView: View {
     @ObservedObject var journal: Journal
-    @StateObject private var model = HistoryPage()
+    var currentBattery: BatteryReading?
+    @StateObject var model = HistoryPage()
     var body: some View {
         VStack(spacing: 14) {
             HStack {
@@ -108,10 +137,20 @@ struct JournalView: View {
                     }
                 }.labelsHidden().frame(width: 110)
                 Button {
-                    model.load(journal)
+                    model.refresh += 1
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
+            }
+            if model.tab == 2, let currentBattery {
+                HStack {
+                    Label(
+                        tr("Now", "Сейчас"),
+                        systemImage: currentBattery.plugged ? "bolt.fill" : "battery.50percent")
+                    if let percent = currentBattery.percent { Text("\(percent) %").bold() }
+                    if let power = currentBattery.power { Text(power.title) }
+                    Spacer()
+                }.monospacedDigit()
             }
             if !journal.enabled {
                 Text(
@@ -137,12 +176,14 @@ struct JournalView: View {
                         .caption)
                 }
             } else {
-                if model.tab == 1 && !model.sensors.isEmpty {
-                    Picker(tr("Sensor", "Датчик"), selection: $model.sensor) {
-                        ForEach(model.sensors, id: \.self) { Text($0).tag($0) }
-                    }
+                if model.loading {
+                    ProgressView(tr("Loading chart…", "Загрузка графика…"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.data.isEmpty {
+                    empty
+                } else {
+                    HistoryChart(data: model.data, battery: model.tab == 2, selection: $model.selection)
                 }
-                if model.series.points.isEmpty { empty } else { plot }
             }
             if !model.error.isEmpty || !journal.failure.isEmpty {
                 Text(model.error + journal.failure).foregroundStyle(.red)
@@ -151,8 +192,7 @@ struct JournalView: View {
             HStack {
                 Text(ByteCountFormatter.string(fromByteCount: Int64(journal.size), countStyle: .file))
                 Spacer()
-                Button(tr("Export CSV", "Экспорт CSV")) { model.export() }.disabled(
-                    model.tab == 0 ? model.filtered.isEmpty : model.series.points.isEmpty)
+                Button(tr("Export CSV", "Экспорт CSV")) { model.export() }.disabled(!model.canExport)
                 Button(tr("Clear all…", "Очистить всё…")) { model.clear = true }
                     .confirmationDialog(
                         tr(
@@ -164,40 +204,19 @@ struct JournalView: View {
                     }
             }
         }.padding(22)
-            .onAppear { model.load(journal) }
-            .onChange(of: model.tab) { _, _ in model.load(journal) }
-            .onChange(of: model.range) { _, _ in model.load(journal) }
-            .onChange(of: journal.revision) { _, _ in model.load(journal, onWrite: true) }
+            .task(id: [
+                model.tab, model.range, model.refresh,
+                model.tab == 0 ? journal.revision : journal.sampleRevision,
+            ]) {
+                await model.load(journal)
+            }
+            .onDisappear { model.unload() }
     }
     var empty: some View {
         ContentUnavailableView(
             tr("No records", "Нет записей"), systemImage: "chart.xyaxis.line",
             description: Text(
                 tr("Check the time range and recording settings.", "Проверьте период и настройки записи.")))
-    }
-    var plot: some View {
-        let series = model.series
-        let unit = model.selected == "%" ? "%" : "°C"
-        return VStack {
-            Chart(series.plot, id: \.date) { point in
-                LineMark(x: .value("Time", point.date), y: .value(unit, point.value)).foregroundStyle(
-                    lavender)
-                if series.plot.count < 90 {
-                    PointMark(x: .value("Time", point.date), y: .value(unit, point.value)).foregroundStyle(
-                        lavender)
-                }
-            }.padding()
-            HStack {
-                Text(tr("Min", "Мин") + String(format: " %.1f %@", series.minimum, unit))
-                Spacer()
-                Text(
-                    tr("Avg", "Среднее")
-                        + String(format: " %.1f %@", series.average, unit)
-                )
-                Spacer()
-                Text(tr("Max", "Макс") + String(format: " %.1f %@", series.maximum, unit))
-            }.monospacedDigit()
-        }
     }
 }
 

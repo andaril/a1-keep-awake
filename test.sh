@@ -15,3 +15,9 @@ swiftc -whole-module-optimization -module-cache-path .build/cache -target arm64-
     Tests/UpdateUI/main.swift -o .build/update-ui
 .build/update-ui ru
 .build/update-ui en
+
+# Графики в окне минимального размера с подставными показаниями.
+swiftc -whole-module-optimization -module-cache-path .build/cache -target arm64-apple-macos14.0 \
+    Sources/Core/**/*.swift Sources/Views/*.swift Sources/App/{AppDelegate,BackgroundScheduler,StatusMenu}.swift \
+    Tests/HistoryUI/main.swift -o .build/history-ui
+.build/history-ui

@@ -8,7 +8,7 @@ final class SleepModeController: ObservableObject {
     let lid: ClosedLidModeController
     let temperature: TemperatureProtection
     private let environment: LidEnvironment
-    private let readBattery: () -> BatteryReading?
+    let readBattery: () -> BatteryReading?
     private var updates: AnyCancellable?
     let journal: Journal
     @Published var page = Page.status
@@ -18,6 +18,7 @@ final class SleepModeController: ObservableObject {
     private var lastPower: Bool?
     @Published var percent: Int?
     @Published var plugged = false
+    @Published private(set) var currentBattery: BatteryReading?
     var onModeChange: () -> Void = {}
 
     var active: Bool { display.isActive || lid.isActive }
@@ -111,7 +112,9 @@ final class SleepModeController: ObservableObject {
 
     func refreshBattery() {
         // Повторное уведомление IOKit с теми же данными не должно перерисовывать окно.
-        if let battery = readBattery() {
+        let reading = readBattery()
+        if currentBattery != reading { currentBattery = reading }
+        if let battery = reading {
             if percent != battery.percent { percent = battery.percent }
             if plugged != battery.plugged { plugged = battery.plugged }
         }
