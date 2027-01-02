@@ -53,9 +53,13 @@ struct MainView: View {
                 .background(.ultraThinMaterial)
             Divider()
             VStack(alignment: .leading, spacing: 0) {
-                Text(controller.page.title).font(.system(size: 24, weight: .bold, design: .rounded)).padding(
-                    .horizontal, 24
-                ).padding(.top, 28).padding(.bottom, 10)
+                HStack {
+                    Text(controller.page.title).font(.system(size: 24, weight: .bold, design: .rounded))
+                    if controller.page == .status && controller.visible {
+                        Spacer()
+                        UpdateCheckView(inHeader: true)
+                    }
+                }.padding(.leading, 24).padding(.trailing, 20).padding(.top, 28).padding(.bottom, 10)
                 switch controller.page {
                 case .status: StatusView(controller: controller)
                 case .settings, .modes, .temperature, .logging:

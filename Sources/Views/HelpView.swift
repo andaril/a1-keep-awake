@@ -177,6 +177,7 @@ struct HelpView: View {
                     LabeledContent(
                         tr("Version", "Версия"),
                         value: AppIdentity.version)
+                    UpdateCheckView()
                     Text(ProcessInfo.processInfo.operatingSystemVersionString)
                     Text("Apple silicon · arm64")
                     if let url = Bundle.main.url(forResource: "LICENSE", withExtension: nil),

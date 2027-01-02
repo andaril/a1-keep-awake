@@ -4,11 +4,13 @@ enum AppIdentity {
     static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "a1 Keep Awake"
 
     // В окне и на странице «О программе» используем одну версию.
-    static var version: String {
+    static var version: String { buildNumber.map { "v\($0)" } ?? "—" }
+
+    static var buildNumber: Int? {
         guard let number = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
             let value = Int(number), value > 0
-        else { return "—" }
-        return "v\(value)"
+        else { return nil }
+        return value
     }
 
     // До создания SleepModeController и Journal переносим только собственные настройки старой сборки.

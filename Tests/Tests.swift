@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct Tests {
-    static func main() throws {
+    static func main() async throws {
         let before = PowerSnapshot(
             plugged: false,
             report:
@@ -35,6 +35,7 @@ struct Tests {
         testLiveSettings()
         try testRecoverySnapshot()
         try testSleepRestoration()
+        await testUpdateCheck()
     }
 
     static func testBackground() throws {

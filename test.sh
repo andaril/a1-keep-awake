@@ -8,3 +8,10 @@ swiftc -module-cache-path .build/cache -target arm64-apple-macos14.0 \
 swiftc -module-cache-path .build/cache -target arm64-apple-macos14.0 \
     Sources/Core/**/*.swift Tests/*.swift -o .build/tests
 .build/tests
+
+# Отдельный процесс для каждой локали. Окно невидимо, сеть подменена через URLProtocol.
+swiftc -whole-module-optimization -module-cache-path .build/cache -target arm64-apple-macos14.0 \
+    Sources/Core/**/*.swift Sources/Views/*.swift Sources/App/{AppDelegate,BackgroundScheduler,StatusMenu}.swift \
+    Tests/UpdateUI/main.swift -o .build/update-ui
+.build/update-ui ru
+.build/update-ui en
