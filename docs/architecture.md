@@ -8,6 +8,9 @@
 - **System events and fallback checks.** Settings changes, power notifications and wake events refresh the power source and recheck both modes. A single fallback timer repeats the check every 3 seconds in closed-lid mode, otherwise every 60 seconds while display mode is active or closed-lid mode is starting. If a required subscription is unavailable, the 60-second interval drops to 5 seconds. The timer stops when both modes end. Sensors and charts use separate timers.
 - **Temporary helper.** Changing the system sleep restriction requires administrator privileges. Keeping a helper for the approved interval allows repeated sessions without storing passwords or installing a persistent service.
 - **Local history.** SQLite stores events and readings on the Mac. The app uses the same database for viewing and user-initiated exports.
+- **Charts.** An asynchronous task reads up to 10,080 samples through a separate read-only SQLite connection. Switching tabs or ranges cancels the previous task. The page releases its arrays when hidden. The chart keeps extrema, while statistics, pointer lookup and CSV use full samples. A separate pointer overlay leaves the vector paths intact.
+- **Power history.** The existing recording timer reads capacity, power source and charging status together. Optional JSON fields preserve older records. The strip groups consecutive states before chart reduction. A gap longer than 1.5 recording intervals breaks both the battery line and strip. Current power uses the existing system notifications. For legacy samples without a recorded interval, the reader uses logged power transitions in the same app session and estimates the interval from the median spacing. It never infers active charging or rewrites history.
+- **Manual updates.** The [update button](../Sources/Views/UpdateCheckView.swift) in Status and About starts one asynchronous request to GitHub’s `releases/latest` endpoint. An ephemeral URL session allows 5 seconds of inactivity and 10 seconds total. Leaving the current page cancels the request. The check runs independently of the sleep controllers and scheduler.
 
 ## Authorization and sleep restoration
 
@@ -37,7 +40,8 @@ Start with `Sources/App/main.swift`. It starts AppKit and hands control to `AppD
 | [`Sources/Views/StatusView.swift`](../Sources/Views/StatusView.swift) | Mode controls and visible countdowns |
 | [`Sources/Views/SystemComparison.swift`](../Sources/Views/SystemComparison.swift) | Power settings before and during sessions |
 | [`Sources/Core/Power/PowerReport.swift`](../Sources/Core/Power/PowerReport.swift) | Read-only power reports and snapshots |
-| [`Sources/Core/AppIdentity.swift`](../Sources/Core/AppIdentity.swift) | App name and one-time preference migration |
+| [`Sources/Core/AppIdentity.swift`](../Sources/Core/AppIdentity.swift) | App name, build number and one-time preference migration |
+| [`Sources/Core/GitHubUpdateChecker.swift`](../Sources/Core/GitHubUpdateChecker.swift) | Manual check, numeric release comparison and link to the matching GitHub release |
 | [`Sources/Core/SleepModeController.swift`](../Sources/Core/SleepModeController.swift) | Event order and shared mode restrictions |
 | [`Sources/Core/Display/DisplayModeController.swift`](../Sources/Core/Display/DisplayModeController.swift) | Display mode, pause and deadline |
 | [`Sources/Core/ClosedLid/ClosedLidModeController.swift`](../Sources/Core/ClosedLid/ClosedLidModeController.swift) | Authorization, closed-lid mode and sleep restoration |
@@ -53,8 +57,17 @@ Start with `Sources/App/main.swift`. It starts AppKit and hands control to `AppD
 | [`Sources/Helper/PrivilegedHelperService.swift`](../Sources/Helper/PrivilegedHelperService.swift) | PID checks, commands, access lifetime and sleep restoration |
 | [`Sources/Core/Journal/Journal.swift`](../Sources/Core/Journal/Journal.swift) | Event storage and history clearing |
 | [`Sources/Core/Journal/HistorySeries.swift`](../Sources/Core/Journal/HistorySeries.swift) | Statistics and chart points with preserved peaks |
+| [`Sources/Core/Journal/HistorySource.swift`](../Sources/Core/Journal/HistorySource.swift) | Read-only chart queries and cancellation |
+| [`Sources/Core/Journal/HistorySelection.swift`](../Sources/Core/Journal/HistorySelection.swift) | Remembered sensor selection and display names |
+| [`Sources/Views/HistoryChart.swift`](../Sources/Views/HistoryChart.swift) | Chart axes, cursor, selection table and power strip |
+| [`Sources/Views/HistoryLines.swift`](../Sources/Views/HistoryLines.swift) | Core Animation paths and gradient fill |
+| [`Tests/ChartBenchmark/main.swift`](../Tests/ChartBenchmark/main.swift) | Chart rendering and memory comparison |
 | [`Tests/Benchmarks/main.swift`](../Tests/Benchmarks/main.swift) | Isolated resource checks and process counters |
 | [`Resources/Awake.icns`](../Resources/Awake.icns) | App icon copied into the bundle by local and CI builds |
+| [`build.sh`](../build.sh) | Builds and signs the app inside `dist/` using the project’s unchanged `Info.plist`. |
+| [`.github/scripts/package.zsh`](../.github/scripts/package.zsh) | Only a push to `master` builds the next release version. A manual run keeps the source version. The script restores the original plist even after a packaging failure. |
+| [`Tools/install-distribution.zsh`](../Tools/install-distribution.zsh) | Checks the signed archive and checksum, then replaces the previous distribution with rollback on failure. |
+| [`Tests/Distribution.zsh`](../Tests/Distribution.zsh) | Tests initial packaging, rollback, versioning and preservation of unrelated files. |
 | [`Tools/generate-icon.sh`](../Tools/generate-icon.sh) | Regenerates the icon from [`Tools/Icon.swift`](../Tools/Icon.swift) on demand |
 | [`Tests/Tests.swift`](../Tests/Tests.swift) | Scenario tests that run without launching the app |
 | [`Tests/SleepModeBehavior.swift`](../Tests/SleepModeBehavior.swift) | Checks for independent modes, power changes, lid events and sensor limits |
@@ -76,6 +89,8 @@ After editing `Tools/Icon.swift`, run `zsh Tools/generate-icon.sh` from the proj
 
 The tests briefly prevent idle display sleep. The closed-lid test writes to a temporary file to simulate changes to system power settings.
 
+The [update button test](../Tests/UpdateUI/main.swift) runs in an invisible SwiftUI window in English and Russian. A local `URLProtocol` leaves the first request unanswered. The test resizes the window, checks the button’s right alignment in Status and switches to About. It verifies cancellation, then simulates an offline error and retries from About. The test makes no external network requests.
+
 ```sh
 zsh test.sh
 swift format lint --strict --recursive Sources Tests Tools
@@ -90,6 +105,8 @@ Memory is `ri_phys_footprint` at the end of each interval. CPU is the average pe
 The first command runs the scenarios. The second reads counters from a running instance for about 30 seconds. The third checks the test process for leaks.
 
 Run `zsh benchmark.sh --power` to measure CPU, memory, interrupt wakeups and disk writes without a window, sensors or logging. It simulates a closed lid without the helper, prevents display sleep for 65 seconds and measures idle load again after stopping. Check counts include system events. This does not directly measure battery drain.
+
+Run `zsh benchmark-charts.sh` to compare Swift Charts, SwiftUI Canvas and Core Animation in separate optimized processes. Each draws the same week of simulated one-minute readings for 3 and 17 sensors in a 580 × 210 pt area. For 17 sensors (13,226 plotted points), median time to submit the chart after warmup was 85.8, 1.3 and 1.6 ms respectively. Process footprint 150 ms after removing the sixth chart was 215.7, 134.0 and 14.3 MiB. We chose Core Animation for its lower retained footprint. The benchmark also exercises 60 cursor-overlay updates. It excludes database reads, the rest of the journal, GPU completion and WindowServer memory.
 
 ```sh
 zsh benchmark.sh

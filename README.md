@@ -48,10 +48,10 @@ Install the Xcode Command Line Tools. Quit any running copy before rebuilding. T
 git clone --branch develop https://github.com/andaril/a1-keep-awake.git
 cd a1-keep-awake
 zsh build.sh
-open "a1 Keep Awake.app"
+open "dist/a1 Keep Awake.app"
 ```
 
-If you already have the source, run the last two commands from the project root. On first launch, the app [copies supported settings and history](Sources/Core/AppIdentity.swift) from the older Awake profile and leaves it intact.
+If you already have the source, run the last two commands from the project root. Local builds keep the version from `Info.plist`. Each successful build replaces the app, ZIP and SHA-256 checksum in `dist/` after verifying the signed app and unpacked archive. On first launch, the app [copies supported settings and history](Sources/Core/AppIdentity.swift) from the older Awake profile and leaves it intact.
 
 ### Installing without a Developer ID
 
@@ -114,11 +114,15 @@ If `SleepDisabled` is 0 or absent, check **Sleep blockers** for other processes.
 - **Power and battery.** Set independent time limits, stop at low charge (15% by default) or require AC power. Unplugging stops AC-only sessions. Reconnecting does not restart them.
 - **Temperature.** By default, a serious or critical macOS thermal state stops both modes. Optional per-sensor limits can warn you or end sessions after a delay. [Sensor readings](Sources/Core/Temperature/Temperature.swift) use an unofficial interface and can be missing or inaccurate. Keep the macOS thermal check enabled.
 - **History.** Filter events, record battery and temperature charts independently and export CSV. The local [SQLite database](Sources/Core/Journal/Journal.swift) is stored at `~/Library/Application Support/net.andaril.keepawake/history.sqlite`. Default limits are 7 days and 10 MiB. Turning recording off preserves existing entries.
+- **Temperature chart.** Use **All sensors** to select or clear all sensors. A dash in the checkbox means some are selected. Click the target icon to isolate one sensor. The app remembers your selection, even if you clear it. Hover over a row to highlight its line or over the chart to inspect recorded values. A dash in the readings means the sensor had no sample at that time. CSV includes the original readings for all selected sensors.
+- **Battery chart.** **Now** shows the current charge and power source. Green shading marks periods on external power, including when charging is paused. The strip distinguishes charging, external power without charging and battery use. For older samples, the app can infer the power source from recorded transitions, but cannot tell whether the battery was charging. Brief changes between samples may be missed.
 - **Diagnostics.** Status compares the original settings with each mode. Power settings explains the values for AC and battery. Sleep blockers lists active restrictions.
 
 <a id="privacy"></a>
 
 ## Privacy and removal
+
+Click **Check for Updates** in **Status** or **About** to [check the latest stable release on GitHub](Sources/Core/GitHubUpdateChecker.swift). The app contacts GitHub only when you click the button. If a newer version is available, follow the link to its release page. Downloads and installation are manual. If GitHub is unreachable, you can keep using both modes and try again later.
 
 The app has no telemetry, analytics SDK or automatic uploads. Events and optional temperature and battery readings stay on this Mac. [CSV export](Sources/Views/JournalView.swift) writes to a location you choose. A folder synced by a cloud service may upload that file. Review exports before sharing them.
 
