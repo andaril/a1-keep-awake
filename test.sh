@@ -21,3 +21,4 @@ swiftc -whole-module-optimization -module-cache-path .build/cache -target arm64-
     Sources/Core/**/*.swift Sources/Views/*.swift Sources/App/{AppDelegate,BackgroundScheduler,StatusMenu}.swift \
     Tests/HistoryUI/main.swift -o .build/history-ui
 .build/history-ui
+zsh Tests/Distribution.zsh
